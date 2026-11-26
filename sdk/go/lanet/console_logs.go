@@ -100,6 +100,28 @@ func (b *consoleLogBuffer) clear() {
 	b.generation++
 }
 
+// recent copies only the newest log lines that fit the console snapshot.
+// Copy under the lock, but leave JSON encoding and network writes to the caller.
+func (b *consoleLogBuffer) recent() []string {
+	const maxLines, maxBytes = 1000, 1024 * 1024
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	start, size := b.count, 0
+	for start > 0 && b.count-start < maxLines {
+		text := b.records[(b.head+start-1)%consoleLogCapacity].Text
+		if size+len(text)+1 > maxBytes {
+			break
+		}
+		size += len(text) + 1 // Include the newline used to render each line.
+		start--
+	}
+	lines := make([]string, b.count-start)
+	for i := range lines {
+		lines[i] = b.records[(b.head+start+i)%consoleLogCapacity].Text
+	}
+	return lines
+}
+
 func (b *consoleLogBuffer) batch(cursor, generation uint64) consoleLogBatch {
 	b.mu.Lock()
 	defer b.mu.Unlock()

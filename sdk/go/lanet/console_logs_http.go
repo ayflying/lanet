@@ -12,6 +12,10 @@ import (
 var consoleLogStreams = make(chan struct{}, 8)
 
 func (c *Client) registerLogRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/logs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, processConsoleLogs.recent())
+	})
 	mux.HandleFunc("GET /api/logs/stream", c.apiLogStream)
 	mux.HandleFunc("POST /api/logs/clear", func(w http.ResponseWriter, r *http.Request) {
 		processConsoleLogs.clear()

@@ -51,6 +51,24 @@ func TestConsoleLogBoundsAndBatches(t *testing.T) {
 	}
 }
 
+func TestConsoleLogRecent(t *testing.T) {
+	b := &consoleLogBuffer{}
+	if lines := b.recent(); lines == nil || len(lines) != 0 {
+		t.Fatalf("expected an empty JSON array, got %#v", lines)
+	}
+	b.write([]byte(strings.Repeat("old\n", consoleLogCapacity) + "penultimate\nlatest\n"))
+	lines := b.recent()
+	if len(lines) != 1000 || lines[998] != "penultimate" || lines[999] != "latest" {
+		t.Fatalf("unexpected snapshot length or order: %d", len(lines))
+	}
+	b.clear()
+	b.write([]byte(strings.Repeat(strings.Repeat("x", consoleLogLineBytes)+"\n", 300) + "latest\n"))
+	lines = b.recent()
+	if len(lines) != 256 || lines[len(lines)-1] != "latest" || len(strings.Join(lines, "\n")) > 1024*1024 {
+		t.Fatalf("snapshot does not respect byte cap: %d rows", len(lines))
+	}
+}
+
 func TestConsoleLogClearGenerationAndConcurrency(t *testing.T) {
 	b := &consoleLogBuffer{generation: 1}
 	b.write([]byte("before\n"))
@@ -101,7 +119,7 @@ func TestConsoleLogRoutesAuthentication(t *testing.T) {
 	mux := http.NewServeMux()
 	c.registerLogRoutes(mux)
 	handler := c.authMiddleware(mux)
-	for _, path := range []string{"/api/logs/stream", "/api/logs/clear"} {
+	for _, path := range []string{"/api/logs", "/api/logs/stream", "/api/logs/clear"} {
 		method := "GET"
 		if strings.Contains(path, "clear") {
 			method = "POST"
