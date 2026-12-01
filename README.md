@@ -204,6 +204,10 @@ docker compose logs -f node
 | `LANET_AUTO_ACCEPT` | `true` = 自动同意所有连接申请（无人值守引导/中继节点建议开启） |
 | `LANET_REQUIRE_APPROVAL` | `false` = 关闭连接审批，同密钥节点可直接互连（旧行为） |
 | `LANET_DB` | 地址簿数据库路径，容器内默认 `/data/lanet.db`（随数据卷持久化） |
+| `LANET_MAX_CONNS` | 防吸血：最大 P2P 总连接数（默认 `256`，范围 `32~1024`，好友连接永久受保护） |
+| `LANET_RELAY_RATE_MB` | 防吸血：中继总带宽上限 MB/s（默认 `2`，填 `0` 禁止帮他人中继） |
+| `LANET_RELAY_HOURLY_MB` | 防吸血：滑动 1 小时中继总流量上限 MB（默认 `1024` = 1 GB/小时） |
+| `LANET_RELAY_CIRCUIT_MB` | 防吸血：本群单条中继连接单向流量上限 MB（默认 `32`，范围 `4~256`） |
 
 放行 `4001/tcp`、`4001/udp`；只有确实远程开放控制台时才放行 `8900/tcp`。
 Compose 默认使用 `network_mode: host`（容器直接使用宿主机网络栈，打洞成功率

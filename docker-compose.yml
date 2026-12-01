@@ -96,6 +96,10 @@ services:
       #   LANET_CONFIG                                  配置文件路径（默认 /data/lanet.json）
       #   LANET_LEGACY_PROTOCOLS                        私有协议逃生开关（默认 false）：
       #                                                 仅与未升级老版本互通异常时临时置 "true"
+      #   LANET_MAX_CONNS                               防吸血：最大 P2P 总连接数（默认 256，范围 32~1024）
+      #   LANET_RELAY_RATE_MB                           防吸血：中继总带宽上限 MB/s（默认 2，0=禁止帮他人中继）
+      #   LANET_RELAY_HOURLY_MB                         防吸血：滑动 1 小时中继总流量上限 MB（默认 1024）
+      #   LANET_RELAY_CIRCUIT_MB                        防吸血：本群单条中继连接单向流量上限 MB（默认 32）
 
     # ---- 网络模式：host（默认）----
     # host 模式下容器直接使用宿主机网络栈：P2P 监听/打洞不经 Docker NAT 转换，

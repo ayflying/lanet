@@ -18,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
+	basicconnmgr "github.com/libp2p/go-libp2p/p2p/net/connmgr"
 	relayclient "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	ma "github.com/multiformats/go-multiaddr"
@@ -66,6 +67,10 @@ type HostSpec struct {
 	// NAT 后节点永远等不到该事件；「节点即服务端」语义下需要
 	// 打洞成功后立即具备中继能力，故用底层 relayv2.New 直接注册。
 	RelayServiceAlways bool
+	// RelayLimits 连接数、中继带宽与小时总流量防吸血配额（零值取安全默认）。
+	RelayLimits RelayLimitsConfig
+	// OnRelayGuard 宿主创建完成后回传运行时防吸血守卫，供上层热更新带宽/小时限额。
+	OnRelayGuard func(*RelayGuard)
 }
 
 // NewHost 创建 libp2p Host。
@@ -99,16 +104,26 @@ func NewHost(ctx context.Context, spec HostSpec) (host.Host, error) {
 			options = append(options, libp2p.ListenAddrStrings(addrs...))
 		}
 	}
+	limitsCfg := spec.RelayLimits.Normalize()
+	lowWater, highWater := limitsCfg.ConnWatermarks()
+	cm, err := basicconnmgr.NewConnManager(lowWater, highWater, basicconnmgr.WithGracePeriod(30*time.Second))
+	if err != nil {
+		return nil, fmt.Errorf("create conn manager: %w", err)
+	}
+	options = append(options, libp2p.ConnectionManager(cm))
+
 	var relayOptions []relayv2.Option
 	var relayRM network.ResourceManager
+	var guard *RelayGuard
 	if spec.RelayService || spec.RelayServiceAlways || spec.RelayServiceDedicated {
-		var err error
-		relayRM, err = relayResourceManager()
+		relayRM, err = relayResourceManager(limitsCfg)
 		if err != nil {
+			_ = cm.Close()
 			return nil, fmt.Errorf("create relay resource manager: %w", err)
 		}
 		options = append(options, libp2p.ResourceManager(relayRM))
-		relayOptions = nodeRelayOptions(spec.RelayACL)
+		guard = NewRelayGuard(limitsCfg)
+		relayOptions = nodeRelayOptions(spec.RelayACL, limitsCfg, guard)
 		if spec.RelayServiceDedicated {
 			options = append(options, libp2p.ForceReachabilityPublic())
 		}
@@ -130,6 +145,7 @@ func NewHost(ctx context.Context, spec HostSpec) (host.Host, error) {
 
 	h, err := libp2p.New(options...)
 	if err != nil {
+		_ = cm.Close()
 		if relayRM != nil {
 			_ = relayRM.Close()
 		}
@@ -137,10 +153,13 @@ func NewHost(ctx context.Context, spec HostSpec) (host.Host, error) {
 	}
 	if spec.RelayServiceAlways {
 		// Explicit and reachability-driven services share the exact same policy.
-		if _, err = relayv2.New(h, relayOptions...); err != nil {
+		if _, err = relayv2.New(newGuardedRelayHost(h, guard), relayOptions...); err != nil {
 			_ = h.Close()
 			return nil, fmt.Errorf("start relay service: %w", err)
 		}
+	}
+	if spec.OnRelayGuard != nil && guard != nil {
+		spec.OnRelayGuard(guard)
 	}
 	return h, nil
 }

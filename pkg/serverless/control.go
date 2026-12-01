@@ -320,8 +320,20 @@ func (d *Discovery) exchangeControl(ctx context.Context, ai peer.AddrInfo, expan
 	}
 	ai.Addrs = append(ai.Addrs, d.host.Peerstore().Addrs(ai.ID)...)
 	d.control.remember(ai, time.Now())
+	d.tagGroupControlPeer(ai.ID)
 	d.maybeRetirePublicDHT()
 	return nil
+}
+
+// tagGroupControlPeer 给已通过同群挑战验组的控制协作节点打高权重，
+// 连接数接近上限裁剪空闲连接时优先保留本群节点、先踢陌生/全域连接。
+func (d *Discovery) tagGroupControlPeer(id peer.ID) {
+	if d == nil || d.host == nil || id == "" {
+		return
+	}
+	if cm := d.host.ConnManager(); cm != nil {
+		cm.TagPeer(id, "lanet-group", 50)
+	}
 }
 func (d *Discovery) handleControl(s network.Stream) {
 	id := s.Conn().RemotePeer()
@@ -360,6 +372,7 @@ func (d *Discovery) handleControl(s network.Stream) {
 	}
 	ai := peer.AddrInfo{ID: id, Addrs: append([]ma.Multiaddr{s.Conn().RemoteMultiaddr()}, d.host.Peerstore().Addrs(id)...)}
 	d.control.remember(ai, time.Now())
+	d.tagGroupControlPeer(id)
 	d.maybeRetirePublicDHT()
 	final, err := d.controlPayload("responder-finish", id, d.host.ID(), transcript)
 	if err != nil || controlWrite(s, final) != nil {

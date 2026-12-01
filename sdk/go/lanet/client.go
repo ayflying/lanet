@@ -261,6 +261,8 @@ type Config struct {
 	// true：只有已信任（用户同意过）的节点才能互连，陌生节点进待审批列表；
 	// false：同网络密钥的节点可直接互连（旧版行为，兼容用）。
 	RequireApproval *bool
+	// RelayLimits 连接数、中继带宽与小时总流量防吸血配额（零值取安全默认）。
+	RelayLimits p2pkit.RelayLimitsConfig
 }
 
 // LoadOrCreateIdentity 加载（或首次生成）Ed25519 节点身份密钥。
@@ -343,7 +345,9 @@ type Client struct {
 	// 地址簿指针在构造后不可变：异步协议回调可与 Close 并发读取。
 	// Close 只关闭底层并发安全的 sql.DB；保留句柄让迟到访问返回关闭错误，
 	// 不能置 nil，否则既产生数据竞争，也会误走「未启用地址簿」的放行路径。
-	peers *peersdb.DB // Standalone 且 DBPath != "-" 时非 nil
+	peers      *peersdb.DB        // Standalone 且 DBPath != "-" 时非 nil
+	relayACL   *relayGroupACL     // 分层中继准入（支持运行期热切换全域打洞协助）
+	relayGuard *p2pkit.RelayGuard // 中继防吸血守卫（支持运行期热更新带宽与小时配额）
 }
 
 // Info 节点入网后的身份信息。
@@ -439,6 +443,10 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 		UserAgent:   "lanet-sdk-go/1.1.0",
 		ListenAddrs: listenAddrs,
 		WebRTC:      cfg.WebRTC == nil || *cfg.WebRTC,
+		RelayLimits: cfg.RelayLimits,
+		OnRelayGuard: func(g *p2pkit.RelayGuard) {
+			c.relayGuard = g
+		},
 	}
 	if cfg.IdentityFile != "" {
 		identity, idErr := LoadOrCreateIdentity(cfg.IdentityFile)
@@ -449,6 +457,7 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 	}
 	var disc *serverless.Discovery
 	groupRelayACL := &relayGroupACL{}
+	c.relayACL = groupRelayACL
 	if cfg.Standalone {
 		spec.RelayACL = groupRelayACL
 		// 无服务器：节点即服务端（无条件启动 hop 中继），打洞直连优先，
@@ -488,6 +497,11 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 			c.logf("地址簿打开失败（连接审批降级为内存态）: %v", dbErr)
 		} else {
 			c.peers = db
+			// 启动瞬间即对齐全域协助开关与既有好友的连接保护，不等异步种子接线延迟。
+			if s, serr := readSeedSettings(c.rootCtx, db); serr == nil {
+				groupRelayACL.SetGlobalAssist(s.GlobalEnabled)
+			}
+			c.protectTrustedPeersFromDB(c.rootCtx)
 		}
 		disc, err = serverless.New(c.rootCtx, node, serverless.Config{
 			NetworkKey:             cfg.NetworkKey,
@@ -1055,8 +1069,27 @@ func (c *Client) DialProtocols(ctx context.Context, virtualIP string, protoIDs [
 // LastPathUsed 返回到对端最近一次链路类型：direct / relay / offline / unknown。
 func (c *Client) LastPathUsed(peerID string) string { return c.tunnelSvc.LastPathUsed(peerID) }
 
+// UpdateRelayLimits 运行期热更新中继总带宽与每小时流量上限（MaxConns 需重启生效）。
+func (c *Client) UpdateRelayLimits(cfg p2pkit.RelayLimitsConfig) {
+	if c == nil || c.relayGuard == nil {
+		return
+	}
+	c.relayGuard.UpdateLimits(cfg)
+}
+
+// RelayGuardSnapshot 返回当前中继防吸血配额与过去一小时已用中继字节数。
+func (c *Client) RelayGuardSnapshot() p2pkit.RelayGuardSnapshot {
+	if c == nil || c.relayGuard == nil {
+		return p2pkit.RelayGuardSnapshot{Limits: c.cfg.RelayLimits.Normalize()}
+	}
+	return c.relayGuard.Snapshot()
+}
+
 // persistVerifiedMember 不把发现/手动占位当作成功通信；也不修改审批状态。
 func (c *Client) persistVerifiedMember(m serverless.Member) {
+	if m.PeerID != "" {
+		c.protectFriendPeer(m.PeerID)
+	}
 	if c.peers == nil || m.LastSeen.IsZero() {
 		return
 	}

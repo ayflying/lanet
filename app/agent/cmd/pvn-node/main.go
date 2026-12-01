@@ -147,6 +147,14 @@ func runNode(parent context.Context, serviceMode bool) {
 			"调度线程上限 GOMAXPROCS（LANET_MAX_PROCS）；0 = 自动：容器 CPU 配额优先（Go 1.25 起"+
 				"原生读取 cgroup，配额 2 核即用 2 线程），无配额时默认 min(核数, 4)。"+
 				"限制 CPU/线程占用，网络数据面走 epoll 不受影响")
+		maxConnsFlag = flag.String("max-conns", envOr("LANET_MAX_CONNS", "@@unset@@"),
+			"防吸血：全机最大 P2P 总连接数（LANET_MAX_CONNS，默认 256，范围 32~1024）")
+		relayRateMBFlag = flag.String("relay-rate-mb", envOr("LANET_RELAY_RATE_MB", "@@unset@@"),
+			"防吸血：中继转发总带宽上限 MB/s（LANET_RELAY_RATE_MB，默认 2；设为 0 表示禁止帮他人中继）")
+		relayHourlyMBFlag = flag.String("relay-hourly-mb", envOr("LANET_RELAY_HOURLY_MB", "@@unset@@"),
+			"防吸血：滑动 1 小时中继总流量上限 MB（LANET_RELAY_HOURLY_MB，默认 1024 = 1GB/时）")
+		relayCircuitMBFlag = flag.String("relay-circuit-mb", envOr("LANET_RELAY_CIRCUIT_MB", "@@unset@@"),
+			"防吸血：本群单条中继连接单向流量上限 MB（LANET_RELAY_CIRCUIT_MB，默认 32，范围 4~256）")
 	)
 	// ---- 开机自启路径识别：注册表 Run 键带 -autorun 参数拉起 ----
 	// 必须在 flag.Parse 之前剔除 -autorun（flag 包对未定义 flag 会报错退出），
@@ -286,6 +294,7 @@ func runNode(parent context.Context, serviceMode bool) {
 	}
 	// P2P 自动更新强制开启：签名信任锚保证安全，无需用户决策。
 	// 仅 dev 构建与容器环境自动禁用（见 StartP2PUpdate 返回值）。
+	effRelayLimits := resolveRelayLimits(nc, *maxConnsFlag, *relayRateMBFlag, *relayHourlyMBFlag, *relayCircuitMBFlag)
 	eff := nodeRuntime{
 		Name:               effName,
 		NetworkKey:         effKey,
@@ -302,6 +311,7 @@ func runNode(parent context.Context, serviceMode bool) {
 		DBPath:             effDBPath,
 		LegacyProtocols:    effLegacyProto,
 		DisableDefaultSeed: effNoDefaultSeed,
+		RelayLimits:        effRelayLimits,
 	}
 
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
@@ -309,6 +319,8 @@ func runNode(parent context.Context, serviceMode bool) {
 		effName, effKey, effFW, effConsole, effPublic, effPublicMin, effTun, version, *config, effIdentity)
 	log.Printf("[node] 连接审批：require=%v autoAccept=%v db=%s",
 		effRequireApproval, effAutoAccept, effDBPath)
+	log.Printf("[node] 防吸血配额：最大连接=%d 中继速率=%dMB/s(禁用=%v) 小时总流量=%dMB 单条电路=%dMB",
+		effRelayLimits.MaxConns, effRelayLimits.RateMBPerSec, effRelayLimits.DisableRelay, effRelayLimits.HourlyMB, effRelayLimits.CircuitMB)
 
 	var legacySeeds []string
 	nc.bootstrapAddrs, legacySeeds = parseBootstrapSeeds(effSeedSpec)
@@ -362,6 +374,7 @@ func runNode(parent context.Context, serviceMode bool) {
 		RequireApproval: &effRequireApproval,
 		DBPath:          effDBPath,
 		Advertise:       effAdvertise,
+		RelayLimits:     effRelayLimits,
 	}
 	switch effFW {
 	case "allow-list":
@@ -1036,6 +1049,11 @@ type nodeConfig struct {
 	// 对端互通。默认 false = 启用按群派生的私有协议（跨群噪音在协商层归零）。
 	// nil = 未设置（按默认 false）。
 	LegacyProtocols *bool `json:"legacy_protocols,omitempty"`
+	// 防吸血连接与中继限额（*int 以便未提供时保留原值，0 可显式表示禁止中继）。
+	MaxConns       *int `json:"max_conns,omitempty"`
+	RelayRateMB    *int `json:"relay_rate_mb,omitempty"`
+	RelayHourlyMB  *int `json:"relay_hourly_mb,omitempty"`
+	RelayCircuitMB *int `json:"relay_circuit_mb,omitempty"`
 
 	bootstrapAddrs []string `json:"-"` // 运行时由 Bootstrap 解析而来
 }
@@ -1143,6 +1161,8 @@ type nodeRuntime struct {
 	LegacyProtocols bool
 	// DisableDefaultSeed 关闭内置默认入口种子（留空连接种子时不再连内置入口）。
 	DisableDefaultSeed bool
+	// RelayLimits 启动期生效的连接数与中继防吸血配额。
+	RelayLimits p2pkit.RelayLimitsConfig
 }
 
 // networkID 运行时网络标识（与 SDK/控制台页眉一致）：standalone- + 群组指纹。
@@ -1172,6 +1192,14 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 			tunOn := nc.Tun == nil || *nc.Tun
 			requireApprovalOn := nc.RequireApproval == nil || *nc.RequireApproval
 			autoAcceptOn := nc.AutoAccept != nil && *nc.AutoAccept
+			maxConnsSaved, relayRateSaved, relayHourlySaved, relayCircuitSaved := relayLimitFieldsOrDefault(&nc)
+			liveRelayLimits := eff.RelayLimits.Normalize()
+			liveRelayUsedMB := 0.0
+			if c := nodeRef(); c != nil {
+				snap := c.RelayGuardSnapshot()
+				liveRelayLimits = snap.Limits
+				liveRelayUsedMB = float64(snap.HourlyUsedBytes) / (1024 * 1024)
+			}
 			resp := map[string]any{
 				"config_path": path,
 				"name":        nc.Name,
@@ -1215,6 +1243,10 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 				// 默认 false = 按群派生（跨群噪音协商层归零）。控制台不展示开关，
 				// 仅编辑 lanet.json / 环境变量 LANET_LEGACY_PROTOCOLS 可改。
 				"legacy_protocols": nc.LegacyProtocols != nil && *nc.LegacyProtocols,
+				"max_conns":        maxConnsSaved,
+				"relay_rate_mb":    relayRateSaved,
+				"relay_hourly_mb":  relayHourlySaved,
+				"relay_circuit_mb": relayCircuitSaved,
 				"runtime": map[string]any{
 					"name":                 eff.Name,
 					"network_key":          eff.NetworkKey,
@@ -1232,6 +1264,11 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 					"auto_accept":          eff.AutoAccept,
 					"db_path":              eff.DBPath,
 					"disable_default_seed": eff.DisableDefaultSeed,
+					"max_conns":            liveRelayLimits.MaxConns,
+					"relay_rate_mb":        liveRelayLimits.RateMBPerSec,
+					"relay_hourly_mb":      liveRelayLimits.HourlyMB,
+					"relay_circuit_mb":     liveRelayLimits.CircuitMB,
+					"relay_hourly_used_mb": liveRelayUsedMB,
 				},
 			}
 			// 系统自动枚举的分享地址（IP:端口）：入网成功后才有——启动早期
@@ -1374,6 +1411,12 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 			if req.LegacyProtocols == nil {
 				req.LegacyProtocols = prev.LegacyProtocols
 			}
+			// 防吸血配额：校验合法范围，未提供字段保留原值。
+			if err := validateRelayLimitFields(&req.nodeConfig); err != nil {
+				writeJSONLocal(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			preserveRelayLimitFields(&req.nodeConfig, &prev)
 			// 自定义对外地址（0.5.66）：**无条件采用**请求值（含空串 = 恢复
 			// 自动枚举）。与 Bootstrap「空串保留原值」不同：这里空串是合法的
 			// 显式意图（用户清空输入框 = 关闭自定义），不能与「旧版前端未提供」
@@ -1405,7 +1448,11 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 				writeJSONLocal(w, http.StatusInternalServerError, map[string]string{"error": "保存失败: " + err.Error()})
 				return
 			}
-			log.Printf("[node] 节点配置已保存到 %s（重启程序后生效）", path)
+			// 中继速率与每小时总流量上限立即热生效（最大连接数与单条电路上限重启生效）。
+			if c := nodeRef(); c != nil {
+				c.UpdateRelayLimits(relayLimitsFromNodeConfig(&req.nodeConfig))
+			}
+			log.Printf("[node] 节点配置已保存到 %s（中继带宽/小时流量已即时生效，其余改动重启程序后生效）", path)
 			writeJSONLocal(w, http.StatusOK, map[string]any{"saved": true, "restart_required": true})
 		},
 	}

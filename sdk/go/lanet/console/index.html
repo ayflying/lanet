@@ -383,7 +383,7 @@
         <input type="checkbox" id="sGroup"> 群内共享（同网络密钥的成员之间）
       </label>
       <label style="display:flex;gap:6px;align-items:center">
-        <input type="checkbox" id="sGlobal"> 全域共享（跨网络密钥打通）
+        <input type="checkbox" id="sGlobal"> 全域共享（跨网络密钥/渠道打通并协助打洞）
       </label>
       <span style="display:flex;gap:4px;align-items:center;font-size:12px">全域上限
         <input type="number" id="sLimit" min="1" max="20000" style="width:92px">
@@ -392,8 +392,7 @@
       <button class="ghost" onclick="refreshEntry()">刷新</button>
     </div>
     <div class="sub" id="sRisk" style="display:none;color:var(--bad);margin:8px 0 0">
-      ⚠ 全域共享已开启：会把本机实测拨通过的公网入口分享给<b>任意网络密钥</b>的节点，同时也会接收它们的入口。
-      这是跨网络打通的通道，请自行评估暴露面。默认关闭。
+      ⚠ 全域共享已开启：会与<b>任意网络密钥/渠道</b>共享本机实测可达的公网入口，并通过<b>独立极小配额池</b>（单条 ≤1MB / 30 秒，绝不挤占本群额度）协助其他设备完成打洞直连，不暴露成员表与虚拟网权限。默认关闭。
     </div>
     <div class="sub" style="margin:8px 0 0">
       只有<b>本机实测拨通过</b>的入口才会外发（别人转发来的一律按未验证入库，不采信对端自报）。
@@ -476,6 +475,23 @@
     </div>
     <div class="sub" id="cTunCompressionHelp" style="margin:2px 0 0">仅作用于虚拟网卡流量。双方都支持并开启时，仅压缩能减少传输量的数据包；否则使用旧版协议，仍保持传输加密。保存节点配置并重启程序后生效。</div>
     <div class="sub" id="cTunCompressionState" style="margin:2px 0 0" role="status"></div>
+    <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:12px;align-items:center">
+      <b style="font-size:13px">防吸血限额</b>
+      <span style="display:flex;gap:4px;align-items:center;font-size:12px">最大总连接数
+        <input type="number" id="cMaxConns" min="32" max="1024" style="width:76px">
+      </span>
+      <span style="display:flex;gap:4px;align-items:center;font-size:12px">中继速率上限
+        <input type="number" id="cRelayRateMB" min="0" max="100" style="width:66px"> MB/s
+      </span>
+      <span style="display:flex;gap:4px;align-items:center;font-size:12px">每小时中继流量上限
+        <input type="number" id="cRelayHourlyMB" min="64" max="102400" style="width:86px"> MB
+      </span>
+      <span style="display:flex;gap:4px;align-items:center;font-size:12px">单条中继流量上限
+        <input type="number" id="cRelayCircuitMB" min="4" max="256" style="width:68px"> MB
+      </span>
+    </div>
+    <div class="sub" style="margin:2px 0 0">用于防止服务器被异常连接或中继流量打爆：中继速率填 0 表示禁止帮他人中继；好友连接自带永久保护不会被陌生连接挤掉。速率与小时流量保存后立即生效，最大连接数与单条流量重启后生效。</div>
+    <div class="sub" id="cRelayLimitState" style="margin:2px 0 0" role="status"></div>
     <div class="row" style="margin-top:10px">
       <label style="display:flex;gap:6px;align-items:center">
         <input type="checkbox" id="cAutoAccept" onchange="saveApproval()"> 自动同意所有连接申请（默认关闭）
@@ -1360,6 +1376,19 @@ async function loadNodeConfig() {
       ? '当前进程设置：' + (compressionRunning ? '开启' : '关闭') +
         (compressionRunning !== compressionSaved ? '；已保存的变更将在重启后生效。' : '。')
       : '';
+    $('cMaxConns').value = c.max_conns ?? 256;
+    $('cRelayRateMB').value = c.relay_rate_mb ?? 2;
+    $('cRelayHourlyMB').value = c.relay_hourly_mb ?? 1024;
+    $('cRelayCircuitMB').value = c.relay_circuit_mb ?? 32;
+    if (c.runtime && typeof c.runtime.max_conns === 'number') {
+      const usedMB = Number(c.runtime.relay_hourly_used_mb || 0).toFixed(1);
+      const rateText = c.runtime.relay_rate_mb === 0 ? '已禁用中继' : (c.runtime.relay_rate_mb + ' MB/s');
+      $('cRelayLimitState').textContent = '当前生效：连接上限 ' + c.runtime.max_conns +
+        '，中继 ' + rateText + '，近 1 小时已用 ' + usedMB + ' / ' + c.runtime.relay_hourly_mb +
+        ' MB，单条上限 ' + c.runtime.relay_circuit_mb + ' MB。';
+    } else {
+      $('cRelayLimitState').textContent = '';
+    }
     // 连接审批开关（配置意图，重启生效）：勾选=免审核自动同意；兼容旧配置 require_approval=false（效果同为免审核）。
     $('cAutoAccept').checked = !!c.auto_accept || c.require_approval === false;
     if (c.autorun_supported) {
@@ -1404,11 +1433,19 @@ async function saveNodeConfig() {
     public_dht_minutes: parseInt($('cPublicMin').value, 10) || 10,
     tun: $('cTun').checked,
     tun_compression: $('cTunCompression').checked,
+    max_conns: parseInt($('cMaxConns').value, 10),
+    relay_rate_mb: parseInt($('cRelayRateMB').value, 10),
+    relay_hourly_mb: parseInt($('cRelayHourlyMB').value, 10),
+    relay_circuit_mb: parseInt($('cRelayCircuitMB').value, 10),
     require_approval: true,
     auto_accept: $('cAutoAccept').checked,
     autorun: $('cAutorunRow').style.display !== 'none' ? $('cAutorun').checked : undefined,
   };
   if (!body.name || !body.console) { flash('cfgMsg', '节点名称与控制台地址不能为空', false); return; }
+  if (!Number.isFinite(body.max_conns)) delete body.max_conns;
+  if (!Number.isFinite(body.relay_rate_mb)) delete body.relay_rate_mb;
+  if (!Number.isFinite(body.relay_hourly_mb)) delete body.relay_hourly_mb;
+  if (!Number.isFinite(body.relay_circuit_mb)) delete body.relay_circuit_mb;
   // 连接种子：非法输入就地拦下（后端同样会校验，这里让错误出现在点击处）。
   const seedErr = seedSpecCheck(body.bootstrap);
   if (seedErr) {
@@ -1420,7 +1457,7 @@ async function saveNodeConfig() {
   const r = await fetch('/api/node-config', { method: 'PUT',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
   const res = await r.json().catch(() => ({}));
-  flash('cfgMsg', r.ok ? '已保存，重启程序后生效' : ('保存失败' + (res.error ? '：' + res.error : '')), r.ok);
+  flash('cfgMsg', r.ok ? '已保存（中继带宽/小时流量已即时生效，其余改动重启程序后生效）' : ('保存失败' + (res.error ? '：' + res.error : '')), r.ok);
   if (r.ok) loadNodeConfig();
 }
 

@@ -460,6 +460,7 @@ func (c *Client) onUnfriendReceived(peerID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = c.peers.SetTrusted(ctx, peerID, false)
+	c.unprotectFriendPeer(peerID)
 	if err := c.peers.DeletePeer(ctx, peerID); err != nil {
 		c.logf("双向删除：移除节点 %s 失败: %v", shortPeer(peerID), err)
 		return
@@ -1012,6 +1013,7 @@ func (c *Client) ApprovePeer(peerID string) error {
 	if err := c.peers.SetTrusted(ctx, peerID, true); err != nil {
 		return err
 	}
+	c.protectFriendPeer(peerID)
 	c.logf("已同意节点 %s 的连接申请（永久信任）", shortPeer(peerID))
 	// 立刻尝试建连（对端可能正在等待）。
 	if c.disc != nil {
@@ -1044,6 +1046,7 @@ func (c *Client) RejectPeer(peerID string) error {
 	if err := c.peers.RemovePeer(ctx, peerID); err != nil {
 		return err
 	}
+	c.unprotectFriendPeer(peerID)
 	if c.disc != nil {
 		c.disc.Forget(peerID)
 	}
@@ -1084,6 +1087,7 @@ func (c *Client) RemovePeer(peerID string) error {
 	if err := c.peers.RemovePeer(ctx, peerID); err != nil {
 		return err
 	}
+	c.unprotectFriendPeer(peerID)
 	// 本机成员表立即清除并断开，不等 TTL。
 	if c.disc != nil {
 		c.disc.Forget(peerID)

@@ -206,6 +206,9 @@ func (c *Client) applySeedExchange(ctx context.Context, db *peersdb.DB) {
 		c.logf("种子交换：读取设置失败，沿用上一次设置: %v", err)
 		return
 	}
+	if c.relayACL != nil {
+		c.relayACL.SetGlobalAssist(s.GlobalEnabled)
+	}
 	c.disc.EnableSeedExchange(serverless.SeedExchangeOptions{
 		GroupEnabled:  s.GroupEnabled,
 		GlobalEnabled: s.GlobalEnabled,
@@ -217,11 +220,11 @@ func (c *Client) applySeedExchange(ctx context.Context, db *peersdb.DB) {
 	})
 	switch {
 	case s.GroupEnabled && s.GlobalEnabled:
-		c.logf("种子交换已启用：群内 + 全域（全域上限 %d）", s.GlobalLimit)
+		c.logf("种子交换已启用：群内 + 全域（含跨密钥/跨渠道轻量打洞协助，全域上限 %d）", s.GlobalLimit)
 	case s.GroupEnabled:
 		c.logf("种子交换已启用：仅群内")
 	case s.GlobalEnabled:
-		c.logf("种子交换已启用：仅全域（全域上限 %d）", s.GlobalLimit)
+		c.logf("种子交换已启用：仅全域（含跨密钥/跨渠道轻量打洞协助，全域上限 %d）", s.GlobalLimit)
 	default:
 		c.logf("种子交换已关闭：群内与全域都不参与（不产生任何交换流量）")
 	}
