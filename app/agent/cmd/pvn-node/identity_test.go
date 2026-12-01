@@ -12,7 +12,7 @@ import (
 // 回归防护：0.5.39 及以前 defaultIdentityPath 返回裸相对名 "node.key"，
 // 按进程 CWD 解析——Windows 服务由 SCM 拉起时 CWD=C:\Windows\System32，
 // 节点于是在那里新建了一个全新身份，PeerID 与虚拟 IP 双双漂移
-//（实测：12D3KooWJVB9… / 10.7.207.102 → 12D3KooWSHrqx8… / 10.7.187.177）。
+// （实测：12D3KooWJVB9… / 10.7.207.102 → 12D3KooWSHrqx8… / 10.7.187.177）。
 // 旧测试 TestDefaultIdentityPathPortable 曾断言「必须是相对文件名」，
 // 把该缺陷锁死，故一并移除。
 func TestDefaultIdentityPathAnchoredToConfigDir(t *testing.T) {

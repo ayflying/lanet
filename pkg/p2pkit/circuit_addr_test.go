@@ -35,9 +35,9 @@ func TestCircuitAddrsSkipsUnusableUnderlay(t *testing.T) {
 	relay, target, _ := circuitTestIDs(t)
 	candidate := peer.AddrInfo{ID: relay, Addrs: []ma.Multiaddr{
 		nil,
-		ma.StringCast("/ip4/10.7.207.102/tcp/4001"),                                            // overlay：成环
+		ma.StringCast("/ip4/10.7.207.102/tcp/4001"),                                                    // overlay：成环
 		ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1/p2p/" + circuitTestRelay + "/p2p-circuit"), // 已带 circuit：成环
-		ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1"),                                  // 唯一可用
+		ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1"),                                          // 唯一可用
 	}}
 	got := CircuitAddrs(candidate, target, 2)
 	if len(got) != 1 {

@@ -88,6 +88,7 @@ func (c *Client) startConsole() error {
 	if c.cfg.ConsolePassword != "" {
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
+			_ = ln.Close()
 			return fmt.Errorf("lanet: 生成控制台会话令牌失败: %w", err)
 		}
 		c.sessionToken = hex.EncodeToString(buf)
@@ -192,21 +193,45 @@ func (c *Client) apiLoginPage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(loginPageHTML))
 }
 
-// apiLoginSubmit 校验密码并签发会话 Cookie。
+// apiLoginSubmit 校验密码并签发会话 Cookie，同时按来源 IP 做防爆破限流。
 func (c *Client) apiLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	clientIP := consoleClientIP(r)
+	now := time.Now()
+	if ok, retryAfter := c.loginLimiter.allow(clientIP, now); !ok {
+		writeLoginRateLimited(w, retryAfter)
+		return
+	}
+
 	_ = r.ParseForm()
 	pw := r.FormValue("password")
 	if subtle.ConstantTimeCompare([]byte(pw), []byte(c.cfg.ConsolePassword)) != 1 {
+		if locked, retryAfter := c.loginLimiter.recordFailure(clientIP, now); locked {
+			writeLoginRateLimited(w, retryAfter)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(strings.Replace(loginPageHTML, `class="msg"`, `class="msg" style="color:#d5484a">密码错误`, 1)))
 		return
 	}
+	c.loginLimiter.reset(clientIP)
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: c.sessionToken, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600,
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func writeLoginRateLimited(w http.ResponseWriter, retryAfter time.Duration) {
+	secs := int(retryAfter.Seconds())
+	if retryAfter%time.Second != 0 || secs < 1 {
+		secs++
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusTooManyRequests)
+	msg := fmt.Sprintf(`class="msg" style="color:#d5484a">密码错误次数过多，请 %d 秒后重试`, secs)
+	_, _ = w.Write([]byte(strings.Replace(loginPageHTML, `class="msg"`, msg, 1)))
 }
 
 // apiLogout 清除会话。

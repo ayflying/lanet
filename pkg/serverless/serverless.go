@@ -357,10 +357,10 @@ type Discovery struct {
 	// LegacyProtocols 开启时退回历史固定常量 ProtocolInfo / ProtocolUnfriend。
 	// 派生 ID 让异群节点 multistream 协商即失败：无效握手、待审批污染、
 	// 探测流量在传输层就被挡掉（详见 pkg/protocol 包注释）。
-	protoInfo     libprotocol.ID
-	protoUnfriend libprotocol.ID
-	protoControl  libprotocol.ID
-	control       controlState
+	protoInfo         libprotocol.ID
+	protoUnfriend     libprotocol.ID
+	protoControl      libprotocol.ID
+	control           controlState
 	relayReservations relayReservationState
 	// protoInfoAlt / protoUnfriendAlt 历史固定协议 ID（派生模式下非空）：
 	// 同群新老版本混跑过渡用——出向建流时作为候选兜底（对端只认固定 ID

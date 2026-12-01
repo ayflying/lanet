@@ -20,8 +20,8 @@ type Candidate struct {
 
 type candidateResponse struct {
 	// gf MiddlewareHandlerResponse 标准包装：业务数据在 data 字段。
-	Code    int         `json:"code"`
-	Message string      `json:"message"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
 	Data    struct {
 		Candidates []Candidate `json:"candidates"`
 	} `json:"data"`

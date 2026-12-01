@@ -26,8 +26,8 @@ func TestAllowListRules(t *testing.T) {
 	f := New()
 	f.Set(ModeAllowList, []Rule{
 		{Source: "*", Port: "3389"},                // 留空 Proto = tcp
-		{Source: "10.7.0.5", Port: "5000-5010"},  // tcp 范围
-		{Source: "10.7.1.0/24", Port: "80"},      // CIDR
+		{Source: "10.7.0.5", Port: "5000-5010"},    // tcp 范围
+		{Source: "10.7.1.0/24", Port: "80"},        // CIDR
 		{Source: "*", Proto: ProtoUDP, Port: "53"}, // UDP DNS
 		{Source: "10.7.0.7", Proto: ProtoUDP, Port: "5000-6000"},
 	})
@@ -50,8 +50,8 @@ func TestAllowListRules(t *testing.T) {
 		{"10.7.0.2", ProtoTCP, 53, false},   // udp 规则不放行 tcp
 		{"10.7.0.7", ProtoUDP, 5999, true},  // udp 范围内
 		{"10.7.0.7", ProtoUDP, 6001, false}, // udp 范围外
-		{"", ProtoTCP, 3389, false},           // 未知来源拒绝
-		{"", ProtoUDP, 53, false},             // 未知来源拒绝（udp）
+		{"", ProtoTCP, 3389, false},         // 未知来源拒绝
+		{"", ProtoUDP, 53, false},           // 未知来源拒绝（udp）
 	}
 	for _, c := range cases {
 		if got := f.Allow(c.ip, c.proto, c.port); got != c.want {

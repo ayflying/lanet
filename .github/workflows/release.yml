@@ -23,6 +23,7 @@ on:
     branches: [main]
     paths:
       - "**.go"
+      - "sdk/go/lanet/console/**"
       - "go.mod"
       - "go.sum"
       - "build/**"
@@ -136,7 +137,9 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lanet-${{ matrix.goos }}-${{ matrix.goarch }}
+          # 使用 lanet-bin- 前缀与 android.yml 的 lanet-apk / lanet-apk-sha256 区分，
+          # 避免 release job 的 pattern 下载误将 APK 再拉取一遍。
+          name: lanet-bin-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
             dist/lanet-*.zip
             dist/lanet-*.tar.gz
@@ -212,12 +215,9 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
-          # lanet-* 只匹配 build 矩阵的三个 artifact（名字是 lanet-{goos}-{goarch}）。
-          # ⚠️ 这里必须保持 pattern 筛选，不要为了省事把 APK 也让它抓：APK 走下面的
-          # 精确名字下载（lanet-apk / lanet-apk-sha256），两边如果都覆盖同一个 artifact，
-          # 就会出现「同一份文件下载两次」，而 merge-multiple 下同名文件是覆盖合并，
-          # 先后顺序不确定——sha256sums.txt 里会出现重复条目。
-          pattern: lanet-*
+          # lanet-bin-* 仅匹配 build 矩阵的三个平台压缩包（lanet-bin-{goos}-{goarch}），
+          # 不会与 android.yml 的 lanet-apk / lanet-apk-sha256 重叠，避免 APK 被重复下载。
+          pattern: lanet-bin-*
           merge-multiple: true
 
       # APK 走单独的 artifact，按名字精确下载到 dist（与三个平台压缩包同目录）。

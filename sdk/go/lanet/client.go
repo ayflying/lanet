@@ -319,11 +319,12 @@ type Client struct {
 
 	fw           *firewall.Firewall // 入向转发防火墙（默认 deny-all）
 	fwMu         sync.RWMutex
-	forwards     []LANForward // 局域网转发映射表（热更新）
-	statePath    string       // 状态持久化文件
-	consoleSrv   *http.Server // 内置 Web 控制台
-	consoleURL   string       // 控制台实际访问地址（端口回退后）
-	sessionToken string       // 控制台会话令牌（设置 ConsolePassword 后生成）
+	forwards     []LANForward     // 局域网转发映射表（热更新）
+	statePath    string           // 状态持久化文件
+	consoleSrv   *http.Server     // 内置 Web 控制台
+	consoleURL   string           // 控制台实际访问地址（端口回退后）
+	sessionToken string           // 控制台会话令牌（设置 ConsolePassword 后生成）
+	loginLimiter loginRateLimiter // 控制台登录防爆破限流器
 
 	lfReconcileMu sync.Mutex // 完整调和串行化；先于 fwMu/lfMu，Close 不获取此锁
 	lfMu          sync.Mutex

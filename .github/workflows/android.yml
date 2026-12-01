@@ -476,14 +476,11 @@ jobs:
           ls -lh dist/
           cat dist/*.sha256
 
-      # artifact 名字用 lanet-apk / lanet-apk-sha256（带 lanet- 前缀）。
-      # ⚠️ 前缀与 release.yml 的下载步骤必须**成对维护**：
-      #   release.yml 的「Download all archives」用 pattern: lanet-* 只抓三个平台的
-      #   压缩包 matrix artifact；APK 的两个 artifact 也用 lanet- 开头，但 release.yml
-      #   是**按名字精确下载**（name: lanet-apk），因此不会漏、也不会重复。
-      #   **限制**：如果以后有人图省事把 release.yml 的写死名字改回 pattern: lanet-*，
-      #   APK 就会被下载两遍（一份来自精确下载、一份来自 pattern），sha256sums.txt
-      #   里出现重复行。改动这两处时请一起看。
+      # artifact 名字用 lanet-apk / lanet-apk-sha256。
+      # ⚠️ 与 release.yml 的下载步骤成对维护：
+      #   release.yml 的「Download all archives」用 pattern: lanet-bin-* 只抓三个桌面
+      #   平台压缩包（lanet-bin-{goos}-{goarch}），不会匹配到 lanet-apk*；
+      #   APK 的两个 artifact 由 release.yml 按精确名字单独下载，不重复也不遗漏。
       - name: 上传 APK artifact
         uses: actions/upload-artifact@v4
         with:

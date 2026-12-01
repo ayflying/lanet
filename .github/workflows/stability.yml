@@ -22,6 +22,21 @@ jobs:
       - name: 核心模块覆盖测试
         shell: bash
         run: go test -count=1 -timeout=180s -coverprofile=coverage.out ./pkg/... ./sdk/go/lanet/... ./app/gateway/...
+      - name: 移动端 Go 子模块检查（防独立 go.mod/go.sum 漏同步）
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd sdk/go/mobile
+          GOTOOLCHAIN=auto go vet ./...
+          GOTOOLCHAIN=auto go test -count=1 ./...
+      - name: 控制台前端与规则回归测试
+        if: runner.os == 'Linux'
+        shell: bash
+        run: node --test sdk/go/lanet/console/regression.test.cjs tools/tests/network-rules.test.cjs
+      - name: 运维脚本单元测试
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python3 -m unittest discover -s tools -p "test_*.py" -v
       - name: 普通中继跨两分钟持续传输回归
         if: runner.os == 'Linux'
         shell: bash

@@ -14,7 +14,7 @@ import (
 // 注意：Wintun Raw IP 模式下读写的是不含以太网头的纯 IP/ARP 帧。
 
 const (
-	arpHardwareEther = 1    // 硬件类型：以太网
+	arpHardwareEther = 1      // 硬件类型：以太网
 	arpProtoIPv4     = 0x0800 // 协议类型：IPv4
 	arpOpRequest     = 1
 	arpOpReply       = 2

@@ -48,7 +48,7 @@ type HeartbeatRes struct {
 // CandidatesReq 查询中继候选列表。
 type CandidatesReq struct {
 	g.Meta `path:"/v1/relays/candidates" method:"get" tags:"Relay" summary:"查询中继候选"`
-	Limit  int    `json:"limit" d:"2" v:"min:1|max:10" dc:"返回数量（1-10）"`
+	Limit  int `json:"limit" d:"2" v:"min:1|max:10" dc:"返回数量（1-10）"`
 }
 
 // CandidatesRes 候选列表响应。
