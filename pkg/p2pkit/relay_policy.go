@@ -9,13 +9,13 @@ import (
 )
 
 const (
-	// Ten minutes / 32 MiB per direction by default permits real tunnels,
-	// while keeping single-circuit exposure bounded. Reconnects also consume
-	// admission quotas and global hourly/rate budgets.
+	// 单条本群中继电路默认硬上限：最长 10 分钟、单向 32 MiB（可在配置中调整）。
+	// 既满足正常隧道通信，又锁死单流风险；断开重连还会继续消耗准入窗口、全局速率与小时总流量配额。
 	relayCircuitDuration       = 10 * time.Minute
 	relayCircuitBytes    int64 = int64(DefaultRelayCircuitMB) << 20
 )
 
+// relayResources 构造 Circuit Relay v2 资源上限（单条电路由配置决定，其余预约/槽位为固定硬上限）。
 func relayResources(cfg RelayLimitsConfig) relayv2.Resources {
 	norm := cfg.Normalize()
 	return relayv2.Resources{
@@ -26,9 +26,8 @@ func relayResources(cfg RelayLimitsConfig) relayv2.Resources {
 	}
 }
 
-// All relay entry points use the same finite resources and admission wrapper,
-// including dedicated relays. A nil caller ACL retains the low-level API's open
-// membership semantics, NOT unlimited resource semantics.
+// nodeRelayOptions 为所有中继入口（普通、Always、Dedicated）统一挂载有限资源与防吸血准入器。
+// 当调用方传 nil ACL 时仅保留底层开放成员语义，绝不放开资源与流量硬上限。
 func nodeRelayOptions(acl relayv2.ACLFilter, cfg RelayLimitsConfig, guard *RelayGuard) []relayv2.Option {
 	return []relayv2.Option{
 		relayv2.WithResources(relayResources(cfg)),
@@ -36,9 +35,11 @@ func nodeRelayOptions(acl relayv2.ACLFilter, cfg RelayLimitsConfig, guard *Relay
 	}
 }
 
-// Resource limits must not expand with the host machine's RAM/FD count. Keep
-// protocol/service defaults at the fixed minimal libp2p scale and impose hard
-// host/peer connection and stream ceilings, also before relay ACL processing.
+// relayResourceManager 创建固定上限的 libp2p ResourceManager。
+//
+// 设计原因：libp2p 默认限额会按宿主机物理内存与 FD 数量自动膨胀，在大内存机器上等同无上限；
+// 这里基于配置的 MaxConns（默认 256，范围 32~1024）推导固定连接/流/内存上限，
+// 在进入中继 ACL 之前就先拦住异常连接与流洪水。
 func relayResourceManager(cfg RelayLimitsConfig) (network.ResourceManager, error) {
 	maxConns := cfg.Normalize().MaxConns
 	inOutConns := maxConns * 3 / 4

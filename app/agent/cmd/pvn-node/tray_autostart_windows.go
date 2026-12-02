@@ -214,7 +214,6 @@ func startTrayTaskNow() {
 // 即交互会话身份，LocalSystem 有权读取（TOKEN_QUERY 只需查询权限）。
 // 无人登录（开机后、登录前）返回空；快速用户切换/多用户时返回全部去重结果。
 func consoleSessionUsers() []string {
-	const processQueryLimitedInformation = 0x1000
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil

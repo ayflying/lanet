@@ -1,11 +1,12 @@
 Lanet
 =====
 
-Lanet 是无中心服务器的 P2P 虚拟局域网。使用相同网络密钥的设备经 mDNS 与
-DHT 自动发现，优先打洞直连，失败时经网络内可达成员的 Circuit Relay v2 中继。
+Lanet 是无中心服务器的 P2P 虚拟局域网。相同网络密钥的设备经 mDNS 与私有 DHT
+自动建立底层协作连接，但只有双方同意加为好友（连接审批通过）的设备才会在成员表
+可见并互通；通信优先打洞直连，失败时经网络内可达成员的 Circuit Relay v2 中继。
 
 【发行包内容】
-  lanet / lanet.exe  单一主程序
+  lanet / lanet.exe  单一主程序（客户端、DHT 节点、中继服务与 Web 控制台一体）
   VERSION            当前版本
   manifest.json      P2P 更新签名清单（签名版发行包提供）
   README.txt         本文件
@@ -21,36 +22,47 @@ DHT 自动发现，优先打洞直连，失败时经网络内可达成员的 Cir
 【Linux】
   1. TUN 需要 root，或 /dev/net/tun + CAP_NET_ADMIN：
        sudo ./lanet -name server-1 -key 'our-network-key'
-  2. 默认在可执行文件目录读写 lanet.json、state.json 和 lanet.log；身份文件
-     默认是 /data/node.key。请保证路径可写并持久化。
+  2. 默认在配置文件目录读写 lanet.json、lanet.db、state.json 和 lanet.log；
+     Linux 身份文件默认是 /data/node.key，请保证路径可写并持久化。
   3. Linux 没有托盘和自动打开浏览器，控制台默认仍为 127.0.0.1:8900。
 
-【网络与安全】
-  - 相同非空网络密钥组成私有网络；密钥留空会加入官方公共网络。
-  - 默认启用 TUN 和 allow-all，组内成员可按 10.7.x.x 访问本机。生产使用请
-    根据边界在 Web 控制台配置 deny-all 或 allow-list。
-  - 控制台远程开放为 0.0.0.0:8900 时，必须同时设置强密码并限制防火墙来源。
+【网络、审批与防吸血安全】
+  - 网络密钥留空 = 按本机身份派生的专属默认网络（不与他人互通）；需互通的设备
+    应填写相同非空网络密钥，并在控制台互相添加节点 ID / 连接码并同意审批。
+  - 默认启用 TUN、TUN 智能压缩与 allow-all 防火墙，好友可按 10.7.x.x 或
+    <节点名>.lanet 访问本机。生产环境请按需配置 deny-all / allow-list。
+  - 控制台远程开放为 0.0.0.0:8900 时，必须设置强密码并限制防火墙来源（内置
+    按来源 IP 的登录防爆破限流）。
+  - 防吸血保护默认开启：最大总连接 256（好友连接永久受保护）、中继总速率 2 MB/s、
+    滑动 1 小时总流量 1024 MB、单条中继流量 32 MB，均可在节点配置或参数中调整。
+  - 「公网入口 → 全域共享」默认关闭；开启后以独立极小池（单条 ≤1 MB / 30 秒）
+    协助跨网络密钥/跨渠道设备完成打洞直连，绝不挤占本群额度。
   - node.key 决定 PeerID 与稳定虚拟 IP，应备份，但不能由多个在线节点共用。
   - TUN 创建失败时自动降级，应用流和端口转发仍能继续工作；查看 lanet.log。
 
 【常用参数】
-  -config            配置文件路径
-  -name              节点名称
-  -key               网络密钥
-  -bootstrap         逗号分隔的成员连接种子 multiaddr（须带 /p2p/<节点ID>）；
-                     留空 = 使用内置入口种子（0.5.87 起，跨网零配置入网）
-  -no-default-seed   true / false，默认 false；置 true = 关闭内置入口，
-                     留空种子时只走私有 DHT + mDNS（跨网需手填种子）
-  -public-dht        启用公共 DHT 临时引导（默认关闭以省流量）
+  -config             配置文件路径
+  -name               节点名称
+  -key                网络密钥（留空 = 本机专属默认网络）
+  -bootstrap          逗号分隔的连接种子 multiaddr；留空 = 使用内置入口种子
+  -no-default-seed    true / false，默认 false；置 true 彻底关闭内置入口
+  -public-dht         启用公共 DHT 临时引导（默认关闭以省流量）
   -public-dht-minutes 公共 DHT 最长运行分钟数（默认 10，连上同群成员或超时自动退出）
-  -listen            逗号分隔的 libp2p 监听地址
-  -console           控制台地址，传 - 关闭
-  -console-password  控制台密码
-  -fw                deny-all / allow-list / allow-all
-  -tun               true / false
+  -auto-accept        true / false，默认 false（仅无人值守中央服务器/种子节点建议开启）
+  -listen             逗号分隔的 libp2p 监听地址
+  -advertise          自定义对外通告地址（逗号分隔 IP:端口 或 multiaddr）
+  -console            控制台地址，传 - 关闭
+  -console-password   控制台密码
+  -fw                 deny-all / allow-list / allow-all
+  -tun                true / false（默认 true）
+  -max-conns          最大 P2P 总连接数（默认 256，范围 32~1024）
+  -relay-rate-mb      中继总带宽上限 MB/s（默认 2，0 = 禁止帮他人中继）
+  -relay-hourly-mb    滑动 1 小时中继总流量上限 MB（默认 1024）
+  -relay-circuit-mb   本群单条中继连接单向流量上限 MB（默认 32）
 
 【更新】
   官方裸机程序会从同网络、同平台成员获取 Ed25519 签名的新版本清单，验签并
-  校验 SHA-256 后更新。容器和 dev 构建自动禁用，容器请通过镜像编排升级。
+  校验 SHA-256 后自动暂存并在重启时原子切换。容器和 dev 构建自动禁用，容器请
+  通过镜像编排升级。
 
 完整文档：https://github.com/ayflying/lanet

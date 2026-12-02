@@ -8,9 +8,13 @@ import (
 	"time"
 )
 
-// Bound simultaneous streams too: each reader owns only one bounded batch.
+// consoleLogStreams 限制同时在线的 SSE 日志订阅连接数（最多 8 个），防止慢连接占满协程。
 var consoleLogStreams = make(chan struct{}, 8)
 
+// registerLogRoutes 注册控制台日志接口（均受会话认证中间件保护）：
+//   - GET  /api/logs        ：控制台默认使用的按需快照接口（一次拉取最新最多 1000 行）；
+//   - GET  /api/logs/stream ：兼容保留的 SSE 增量流式订阅接口（受 8 并发上限与逐写超时约束）；
+//   - POST /api/logs/clear  ：仅清空控制台内存缓存，不动磁盘日志文件。
 func (c *Client) registerLogRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/logs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

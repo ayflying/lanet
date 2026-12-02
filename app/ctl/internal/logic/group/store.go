@@ -116,17 +116,6 @@ func (s *store) loadGroups(ctx context.Context) ([]groupRow, error) {
 	return items, rows.Err()
 }
 
-func (s *store) maxSubnetIndex(ctx context.Context) (int, error) {
-	var maxIdx sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(subnet_index) FROM groups`).Scan(&maxIdx); err != nil {
-		return 0, fmt.Errorf("load max subnet_index: %w", err)
-	}
-	if !maxIdx.Valid {
-		return -1, nil
-	}
-	return int(maxIdx.Int64), nil
-}
-
 // --- 成员 ---
 
 func (s *store) insertMember(ctx context.Context, groupID string, row memberRow) error {

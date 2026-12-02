@@ -28,7 +28,8 @@ type consoleLogBatch struct {
 	More       bool               `json:"more"`
 }
 
-// consoleLogBuffer is a fixed-size ring. No per-reader queues retain log history.
+// consoleLogBuffer 固定容量的内存环形日志缓冲（最多 2048 行 / 2 MiB，单行截断 4 KiB）。
+// 仅保留进程内最近日志供 Web 控制台查看，不为每个浏览器连接单独堆积历史队列。
 type consoleLogBuffer struct {
 	mu                sync.Mutex
 	records           [consoleLogCapacity]consoleLogRecord
@@ -39,10 +40,9 @@ type consoleLogBuffer struct {
 var processConsoleLogs = &consoleLogBuffer{generation: 1}
 var captureConsoleLogsOnce sync.Once
 
-// CaptureConsoleLogs tees the process-wide standard logger into bounded console
-// memory, preserving its existing Writer (stderr, Docker and rotating files).
-// Call after configuring log.SetOutput and before starting node/relay workers.
-// Clearing this cache never touches the original writer or its files.
+// CaptureConsoleLogs 将进程标准日志分流写入有界控制台内存缓冲，同时保留原有输出目标
+// （stderr、Docker 日志或滚动日志文件）。必须在配置完 log.SetOutput 后、启动节点前调用；
+// 清空控制台日志缓冲不会影响原始输出或磁盘日志文件。
 func CaptureConsoleLogs() {
 	captureConsoleLogsOnce.Do(func() {
 		log.SetOutput(consoleLogWriter{destination: log.Writer(), buffer: processConsoleLogs})
@@ -100,8 +100,8 @@ func (b *consoleLogBuffer) clear() {
 	b.generation++
 }
 
-// recent copies only the newest log lines that fit the console snapshot.
-// Copy under the lock, but leave JSON encoding and network writes to the caller.
+// recent 复制最近一段可放入控制台快照的日志行（最多 1000 行 / 1 MiB）。
+// 仅在持锁期间拷贝字符串切片，把 JSON 编码与网络写入留在锁外执行，避免慢连接拖住日志写入。
 func (b *consoleLogBuffer) recent() []string {
 	const maxLines, maxBytes = 1000, 1024 * 1024
 	b.mu.Lock()

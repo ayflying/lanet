@@ -16,9 +16,9 @@ const (
 	// 全域协助小池独立状态上限，绝不挤占本群主池额度。
 	relayAssistMaxPeers = 256
 	relayAssistMaxIPs   = 128
-	// ACLFilter has no circuit-close callback. Conservatively retain a slot
-	// through ConnectTimeout + HandshakeTimeout + circuit lifetime + margin.
-	// Failed/early-closed circuits do NOT refund slots or traffic quota.
+	// Circuit Relay v2 的 ACLFilter 不提供电路关闭回调：
+	// 因此租约必须按「最长持续时间 + 握手余量」保守保留，提前断连或失败均不退还槽位与流量额度，
+	// 防止攻击者通过「建链 → 断连 → 重连」无限刷新并发与小时配额。
 	relayCircuitLease       = relayCircuitDuration + 3*time.Minute
 	relayAssistCircuitLease = relayGlobalAssistCircuitDuration + 15*time.Second
 )
@@ -29,6 +29,10 @@ type relayAdmissionState struct {
 	leases  []time.Time
 }
 
+// relayAdmission 中继双池准入控制器：
+//   - 本群主池（global/peers/ips）：服务同网络密钥且通过挑战验组的节点；
+//   - 全域协助小池（assistGlobal/assistPeers/assistIPs）：仅在开启全域共享时服务异群/异渠道打洞跳板；
+//   - 未认证请求由独立短时闸门（requests/checking）限频，绝不污染授权池内存与配额。
 type relayAdmission struct {
 	mu     sync.Mutex
 	acl    relayv2.ACLFilter
@@ -41,8 +45,7 @@ type relayAdmission struct {
 	assistGlobal relayAdmissionState
 	assistPeers  map[peer.ID]*relayAdmissionState
 	assistIPs    map[netip.Prefix]*relayAdmissionState
-	// Unauthenticated work has a separate short-lived, fixed-size gate. It
-	// cannot allocate identity records or consume authorized traffic quotas.
+	// 未认证/鉴权回调短期防洪水闸门（1024 次/秒、16 并发），洪水停止 1 秒后即自愈。
 	requests []time.Time
 	checking int
 }
@@ -86,8 +89,8 @@ func relayRecent(ts []time.Time, since time.Time) int {
 	return len(keepRelayTimes(ts, since))
 }
 
-// Exact IPv4, /64 IPv6: rotating interface IDs cannot reset a host's quotas.
-// Non-IP transports share one bucket instead of escaping IP accounting.
+// relayIPKey 将来源地址归一化为限流桶键：IPv4 按 /32、IPv6 按 /64 归并，
+// 防止同一台 IPv6 主机通过轮换接口后缀绕过单 IP 限额；非 IP 地址共享同一兜底桶。
 func relayIPKey(addr ma.Multiaddr) netip.Prefix {
 	ip, ok := AddrIP(addr)
 	if !ok {
@@ -130,52 +133,43 @@ func (a *relayAdmission) prune(now time.Time) {
 	}
 }
 
-func (a *relayAdmission) assistStates(src, dest peer.ID, ip netip.Prefix) (*relayAdmissionState, *relayAdmissionState, *relayAdmissionState, bool) {
+// lookupPoolStates 在容量校验通过后按需分配配额记录（本群主池与全域小池共用实现）。
+// 边界：绝不淘汰仍在有效期内的活跃记录，否则攻击者轮换 PeerID/IP 既会撑爆内存又能刷掉配额。
+func lookupPoolStates(
+	peers map[peer.ID]*relayAdmissionState,
+	ips map[netip.Prefix]*relayAdmissionState,
+	maxPeers, maxIPs int,
+	src, dest peer.ID,
+	ip netip.Prefix,
+) (*relayAdmissionState, *relayAdmissionState, *relayAdmissionState, bool) {
 	needed := 0
-	if a.assistPeers[src] == nil {
+	if peers[src] == nil {
 		needed++
 	}
-	if dest != "" && dest != src && a.assistPeers[dest] == nil {
+	if dest != "" && dest != src && peers[dest] == nil {
 		needed++
 	}
-	if len(a.assistPeers)+needed > relayAssistMaxPeers || (a.assistIPs[ip] == nil && len(a.assistIPs) >= relayAssistMaxIPs) {
+	if len(peers)+needed > maxPeers || (ips[ip] == nil && len(ips) >= maxIPs) {
 		return nil, nil, nil, false
 	}
-	if a.assistPeers[src] == nil {
-		a.assistPeers[src] = &relayAdmissionState{}
+	if peers[src] == nil {
+		peers[src] = &relayAdmissionState{}
 	}
-	if dest != "" && a.assistPeers[dest] == nil {
-		a.assistPeers[dest] = &relayAdmissionState{}
+	if dest != "" && peers[dest] == nil {
+		peers[dest] = &relayAdmissionState{}
 	}
-	if a.assistIPs[ip] == nil {
-		a.assistIPs[ip] = &relayAdmissionState{}
+	if ips[ip] == nil {
+		ips[ip] = &relayAdmissionState{}
 	}
-	return a.assistPeers[src], a.assistPeers[dest], a.assistIPs[ip], true
+	return peers[src], peers[dest], ips[ip], true
 }
 
-// Allocate only after capacity checks. Never evict live quota records: otherwise
-// PeerID/IP rotation could both grow memory and reset the traffic budget.
+func (a *relayAdmission) assistStates(src, dest peer.ID, ip netip.Prefix) (*relayAdmissionState, *relayAdmissionState, *relayAdmissionState, bool) {
+	return lookupPoolStates(a.assistPeers, a.assistIPs, relayAssistMaxPeers, relayAssistMaxIPs, src, dest, ip)
+}
+
 func (a *relayAdmission) states(src, dest peer.ID, ip netip.Prefix) (*relayAdmissionState, *relayAdmissionState, *relayAdmissionState, bool) {
-	needed := 0
-	if a.peers[src] == nil {
-		needed++
-	}
-	if dest != "" && dest != src && a.peers[dest] == nil {
-		needed++
-	}
-	if len(a.peers)+needed > relayAdmissionMaxPeers || (a.ips[ip] == nil && len(a.ips) >= relayAdmissionMaxIPs) {
-		return nil, nil, nil, false
-	}
-	if a.peers[src] == nil {
-		a.peers[src] = &relayAdmissionState{}
-	}
-	if dest != "" && a.peers[dest] == nil {
-		a.peers[dest] = &relayAdmissionState{}
-	}
-	if a.ips[ip] == nil {
-		a.ips[ip] = &relayAdmissionState{}
-	}
-	return a.peers[src], a.peers[dest], a.ips[ip], true
+	return lookupPoolStates(a.peers, a.ips, relayAdmissionMaxPeers, relayAdmissionMaxIPs, src, dest, ip)
 }
 
 func (a *relayAdmission) classifyMembership(check func() RelayTier) RelayTier {

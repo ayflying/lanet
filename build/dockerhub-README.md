@@ -29,7 +29,7 @@ docker pull ghcr.io/ayflying/lanet-node:latest
 ```bash
 git clone https://github.com/ayflying/lanet.git
 cd lanet
-# 修改 docker-compose.yml：镜像地址、节点名称、网络密钥和控制台密码
+# 修改 docker-compose.yml：节点名称、网络密钥、控制台密码（按需调整防吸血配额）
 docker compose up -d
 docker compose logs -f node
 ```
@@ -38,8 +38,10 @@ docker compose logs -f node
 - 持久化 `/data`，保留节点身份、配置和本地地址簿。
 - 提供的 Compose 配置在 Linux 上使用 host 网络；公网节点放行 `4001/tcp` 与 `4001/udp`。
 - TUN 需要 `/dev/net/tun` 与 `NET_ADMIN` 权限，Compose 已包含这些设置；宿主机必要时加载 `tun` 内核模块。
-- 将 Web 控制台 `8900` 端口对外开放前，务必设置强 `LANET_CONSOLE_PASSWORD`，并通过宿主机防火墙限制访问。
+- 将 Web 控制台 `8900` 端口对外开放前，务必设置强 `LANET_CONSOLE_PASSWORD`（内置登录防爆破限流），并通过宿主机防火墙限制访问。
 - 默认需要连接审批。仅在明确接受自动信任风险时，为无人值守节点启用 `LANET_AUTO_ACCEPT`。
+- 防吸血保护默认开启：可通过 `LANET_MAX_CONNS`（默认 `256`）、`LANET_RELAY_RATE_MB`（默认 `2` MB/s，`0` 禁用中继）、`LANET_RELAY_HOURLY_MB`（默认 `1024` MB/时）、`LANET_RELAY_CIRCUIT_MB`（默认 `32` MB）按服务器带宽和流量配额灵活调整。
+- 若在控制台「公网入口」显式开启「全域共享」，本节点会以独立极小配额池（单条 `≤1 MB / 30 秒`）协助跨密钥/跨渠道设备完成打洞直连，不挤占本群额度。
 
 ## 发布与支持
 

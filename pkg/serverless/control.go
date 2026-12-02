@@ -37,16 +37,17 @@ type controlAttempt struct {
 	active bool
 }
 
-// A control proof establishes only possession of the group key, never friendship,
-// pending approval, or authority to initiate a business handshake. Fresh proofs may
-// authorize bounded relay cooperation, independently of business trust.
-// This cache and its limiter deliberately do not share the members mutex.
+// controlState 维护通过本机双向随机挑战验组的同群协作节点缓存。
+//
+// 安全边界：
+//   - 通过证明仅代表「持有同一网络密钥与渠道」，绝不等同于好友、待审批或业务握手授权；
+//   - 新鲜证明（5 分钟有效）可供有配额的中继主池准入，但绝不写入业务成员表，也不共享成员锁；
+//   - 入向与出向各自独立限流（最多 8 并发、同对端 30 秒冷却），互不抢占配额。
 type controlState struct {
 	mu    sync.Mutex
 	peers map[peer.ID]controlEntry
 	controlRate
-	// Simultaneous probes must not consume each other's per-peer cooldown or
-	// capacity. Inbound and outbound each permit eight independent exchanges.
+	// 入向与出向独立计数，避免双方同时发起探测时互相耗尽冷却与并发槽位。
 	inbound controlRate
 }
 
