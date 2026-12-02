@@ -86,44 +86,6 @@ func splitHostPorts(s string) []string {
 	})
 }
 
-// EncodeFromMultiaddr 从 multiaddr 字符串提取连接码。
-// 仅支持 /ip4|/ip6 + /tcp|/udp + /p2p/<ID> 形式；不满足时返回空串。
-func EncodeFromMultiaddr(addr string) string {
-	m, err := ma.NewMultiaddr(addr)
-	if err != nil {
-		return ""
-	}
-	ai, err := peer.AddrInfoFromP2pAddr(m)
-	if err != nil || ai == nil || len(ai.Addrs) == 0 {
-		return ""
-	}
-	hostPort := ""
-	for _, a := range ai.Addrs {
-		if ip4, err := a.ValueForProtocol(ma.P_IP4); err == nil {
-			if tcp, err2 := a.ValueForProtocol(ma.P_TCP); err2 == nil {
-				hostPort = net.JoinHostPort(ip4, tcp)
-				break
-			}
-		}
-		if ip6, err := a.ValueForProtocol(ma.P_IP6); err == nil {
-			if tcp, err2 := a.ValueForProtocol(ma.P_TCP); err2 == nil {
-				hostPort = net.JoinHostPort(ip6, tcp)
-				break
-			}
-		}
-		// QUIC / WS 等传输在 multiaddr 里是 /udp 或 /tcp + 额外段，
-		// 这里取端口通用协议（有 tcp 用 tcp，否则 quic/udp 也能拨）。
-		if udp, err := a.ValueForProtocol(ma.P_UDP); err == nil && hostPort == "" {
-			if ip4, err2 := a.ValueForProtocol(ma.P_IP4); err2 == nil {
-				hostPort = net.JoinHostPort(ip4, udp)
-			} else if ip6, err2 := a.ValueForProtocol(ma.P_IP6); err2 == nil {
-				hostPort = net.JoinHostPort(ip6, udp)
-			}
-		}
-	}
-	return Encode(ai.ID.String(), hostPort)
-}
-
 // Decode 解析连接码，返回节点 ID 与首个 hostPort（可能为空）。
 // 保留此单地址签名是为了兼容既有调用方；需要拿到全部地址请用 DecodeList。
 func Decode(code string) (peerID, hostPort string, err error) {

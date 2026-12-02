@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -54,12 +53,6 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	return s, nil
-}
-
-// migrate 保留为兼容入口：旧调用点（测试等）走版本化迁移。
-func (s *store) migrate() error {
-	_, err := s.Migrate(context.Background())
-	return err
 }
 
 func (s *store) Close() error {
@@ -209,9 +202,4 @@ func (s *store) loadAnnouncedAddrs(ctx context.Context) (map[string][]string, er
 		result[peerID] = append(result[peerID], addr)
 	}
 	return result, rows.Err()
-}
-
-// parseDSNPath 从 DSN 中提取纯文件路径，便于测试用临时目录。
-func parseDSNPath(path string) string {
-	return strings.TrimPrefix(path, "file:")
 }

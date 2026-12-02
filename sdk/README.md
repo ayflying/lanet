@@ -1,6 +1,6 @@
 # Lanet SDK 总览
 
-Lanet（群组制 P2P 虚拟局域网）对外提供七套 SDK / 接入形态，按运行环境选择：
+Lanet（群组制 P2P 虚拟局域网）对外提供八套 SDK / 接入形态，按运行环境选择：
 
 | SDK | 运行环境 | 接入方式 | 是否真 P2P | 典型场景 |
 |---|---|---|---|---|
@@ -8,6 +8,7 @@ Lanet（群组制 P2P 虚拟局域网）对外提供七套 SDK / 接入形态，
 | [Web SDK](./web/README.md) | 浏览器 / Node ≥20（需打包器） | **libp2p 直接入群**（js-libp2p） | ✅ 端到端 | 网页与后端服务直接互开流 |
 | [H5 SDK](./h5/README.md) | H5 页面 / 静态站点（免 npm、免打包器） | **libp2p 直接入群**（单文件直引包） | ✅ 端到端 | H5 零构建接入、uni-app 编译到 H5 |
 | [Unity SDK](./unity/README.md) | Unity 2021.3+ | **ws-gateway 网关**（跨平台）／**AAR 直接入群**（仅 Android） | ⚠️ 网关中转 ／ ✅ Android 端到端 | 游戏客户端、桌面应用、手机联机 |
+| [Godot SDK](./godot/addons/lanet/README.md) | Godot 4.x | **经 ws-gateway 接入**（`MultiplayerPeer` / `@rpc`） | ⚠️ 网关中转 | Godot 4 多人联机与远程状态同步 |
 | [C# SDK](./csharp/README.md) | .NET 8 / MAUI / 任意 .NET | **经 ws-gateway 接入**（WebSocket 帧协议） | ⚠️ 网关中转 | 桌面 / 服务端 .NET 应用 |
 | [uniapp SDK](./uniapp/README.md) | uniapp / 微信小程序 / H5 / App | **经 ws-gateway 接入**（WebSocket 帧协议） | ⚠️ 网关中转 | 小程序、跨端移动应用 |
 | [Android 原生插件](./android-plugin/README.md) | uniapp 原生插件 / 任意 Android（AAR） | **AAR 直接入群**（VpnService + gomobile） | ✅ 端到端 | 手机成为网络成员：可 ping 虚拟 IP、被 mDNS 发现 |
@@ -36,7 +37,7 @@ Lanet（群组制 P2P 虚拟局域网）对外提供七套 SDK / 接入形态，
 Go SDK 另支持**无服务器模式（Standalone）**：不部署 ctl/relay，节点同时充当
 DHT server 与中继（客户端即服务端），经 mDNS + 双 DHT（私有优先 + 公共兜底）
 自动发现同网络成员组网。网络归属由**网络密钥（NetworkKey）**决定：
-留空 = 加入公共网络（所有留空节点互通），相同密钥 = 私有网络。
+留空 = 按本机身份派生的专属默认网络（不会与所有零配置节点混网），相同密钥 = 同网互通。
 网络身份还包含分发渠道：Go SDK 默认 `sdk`，官方发行版固定 `official`；只有
 显式设置相同 `Channel` 时二者才互通。
 详见 [Go SDK → 无服务器模式](./go/lanet/README.md)。
@@ -87,7 +88,7 @@ Android 本地节点（`sdk/android-plugin`、`sdk/unity` 的链路 2）同样�
 - **群组（Group）**：托管模式中一个群组独占一个 `/24` 子网；Standalone
   不创建中心群组，成员在 `10.7.0.0/16` 内确定性派生虚拟 IP。
 - **邀请码（InviteCode）**：入群凭证（常规模式）。Go SDK 可创建群组（成为群主），Web SDK / 网关客户端均凭码加入。
-- **网络密钥（NetworkKey）**：无服务器模式的网络归属凭证，留空 = 公共网络，相同密钥 = 私有网络。
+- **网络密钥（NetworkKey）**：无服务器模式的网络归属凭证，留空 = 本机专属默认网络，相同密钥 = 私有网络互通。
 - **虚拟 IP（VirtualIP）**：入群时分配，如 `10.7.0.2`。所有 SDK 的开流目标都是对端虚拟 IP。
 - **虚拟地址（VirtualHost）**：Go/Standalone 节点可按 `<节点名>.lanet`、短名或
   原始成员名解析目标，避免成员地址变化后修改业务配置。
@@ -110,7 +111,9 @@ Android 本地节点（`sdk/android-plugin`、`sdk/unity` 的链路 2）同样�
 | Go 后端互开流 / 做 TCP 桥接节点 | [sdk/go/lanet/README.md](./go/lanet/README.md) |
 | 网页直连 P2P | [sdk/web/README.md](./web/README.md) |
 | Unity 接入（网关或 Android 本地节点） | [sdk/unity/README.md](./unity/README.md) |
+| Godot 4 多人联机接入 | [sdk/godot/addons/lanet/README.md](./godot/addons/lanet/README.md) |
 | .NET 程序接入 | [sdk/csharp/README.md](./csharp/README.md) |
 | 小程序 / uniapp 接入 | [sdk/uniapp/README.md](./uniapp/README.md) |
 | 让 Android App 真入网（uni-app 原生插件） | [sdk/android-plugin/README.md](./android-plugin/README.md) |
-| gomobile 绑定层本身 | [sdk/android/README.md](./android/README.md) |
+| Android 宿主 App（含 WebView 控制台） | [sdk/android/README.md](./android/README.md) |
+| gomobile 绑定层本身 | [sdk/go/mobile/node.go](./go/mobile/node.go) |

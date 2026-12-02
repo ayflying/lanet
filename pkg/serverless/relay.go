@@ -32,17 +32,13 @@ package serverless
 
 import (
 	"context"
-	"fmt"
-	"log"
 	"sort"
 	"time"
 
 	"github.com/ayflying/pvn/pkg/p2pkit"
-	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	libprotocol "github.com/libp2p/go-libp2p/core/protocol"
-	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	ma "github.com/multiformats/go-multiaddr"
 )
 
@@ -279,37 +275,4 @@ func (d *Discovery) reserveRelayCandidates(ctx context.Context) error {
 		return err
 	}
 	return d.reserveManaged(ctx, candidates)
-}
-
-func reserveRelayCandidates(ctx context.Context, h host.Host, candidates []peer.AddrInfo) error {
-	if len(candidates) > relayCandidatesMax {
-		candidates = candidates[:relayCandidatesMax]
-	}
-	successes := 0
-	for i, candidate := range candidates {
-		if ctx.Err() != nil {
-			break
-		}
-		budget := 3 * time.Second
-		if deadline, ok := ctx.Deadline(); ok {
-			if share := time.Until(deadline) / time.Duration(len(candidates)-i); share < budget {
-				budget = share
-			}
-		}
-		reserveCtx, cancel := context.WithTimeout(ctx, budget)
-		_, err := client.Reserve(reserveCtx, h, candidate)
-		cancel()
-		if err == nil {
-			successes++
-		} else {
-			log.Printf("[lanet-relay] reservation on %s failed: %v", candidate.ID, err)
-		}
-	}
-	if successes > 0 {
-		return nil
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return fmt.Errorf("no relay reservation succeeded among %d candidates", len(candidates))
 }

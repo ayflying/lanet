@@ -83,7 +83,7 @@
   公网入口；显式开启「全域共享」后，还会通过**独立极小配额池**（单条硬封顶
   `1 MB / 30 秒`，绝不挤占本群额度）协助其他网络密钥/其他渠道设备完成 DCUtR 打洞直连，
   不暴露成员表与虚拟网权限。
-- **签名 P2P 更新**：官方裸机程序通过成员间分发签名清单和二进制；容器更新交给编排层。
+- **签名 P2P 更新**：官方裸机程序通过成员间分发签名清单和二进制；官方容器镜像内置常驻监督器支持免 `docker.sock` 签名自更新与崩溃自动回滚（见 [`docs/docker-auto-update.md`](./docs/docker-auto-update.md)）。
 - **渠道隔离**：官方发行版与第三方 SDK 构建默认不在同一网络，避免 SDK 程序
   意外混入官方网络。
 
@@ -141,10 +141,9 @@ DNS 与 NRPT 规则强制开启、无需任何配置（0.5.11 起，控制台不
 保留，0.5.16 起从成员行按钮改为独立入口）。
 
 **端口转发本地监听（0.5.13 起）**：「端口转发」映射（listen → target）里的每个
-端口会在本节点上真实监听并代理到目标。此前容器节点（如 原构建机 的 lanet-node）只有
-TUN 虚拟 IP 可达，虚拟 IP 上的端口没有进程监听，群内成员访问会被内核直接拒绝
-（ping 通但 TCP 连不上）；现在控制台添加转发 `7860 → <原构建机>:7860` 即可
-让 `http://<虚拟IP>:7860` 直接可用。转发映射热更新，监听随映射增删同步启停。
+端口会在本节点上真实监听并代理到目标。对于容器节点，只需在控制台添加转发（如
+`7860 → <宿主机局域网IP>:7860`），即可让群内成员直接访问 `http://<虚拟IP>:7860`。
+转发映射热更新，监听随映射增删同步启停。
 
 命令行参数会覆盖 `lanet.json`。`bootstrap`（连接种子）只接受「种子地址」或留空：
 
@@ -252,7 +251,6 @@ go run ./app/agent/cmd/pvn-agent \
 - [`app/agent/README.MD`](./app/agent/README.MD)：官方节点、托管 agent 与联调工具
 - [`app/ctl/README.MD`](./app/ctl/README.MD)：控制面 API、持久化与运维命令
 - [`app/relay/README.MD`](./app/relay/README.MD)：独立 relay 的部署与通告
-- [`docs/virtual-network-connectivity-fix.md`](./docs/virtual-network-connectivity-fix.md)：虚拟局域网互通问题排障复盘、修复步骤与验证证据（含容器端口转发与 TUN 读循环容错两轮后续修复）
 
 ## 配置与安全
 
@@ -456,8 +454,8 @@ Windows 上这些文件位于 `lanet.exe`/配置文件目录；`node.key` 也随
 - **公共 DHT 临时引导（0.5.18 起）**：即使开启，公共 DHT 也是「限时介绍人」——
   连上第一个同网络成员立即自动退出；到时限（`-public-dht-minutes`，
   配置项 `public_dht_minutes`，默认 **10 分钟**）仍未连上也自动退出。
-  控制台「节点配置」里的开关**实时反映运行状态**：自动退出后开关自动变灰，
-  重新勾选可即时再开（无需重启）。背景：公共 DHT 是全公网共享的，作为
+  控制台「节点配置」里的复选框表示「重启后的配置意图」，旁边的状态徽章实时
+  反映当前是否正在运行或已自动退出；随时可勾选/取消即时启停（无需重启）。背景：公共 DHT 是全公网共享的，作为
   server 节点要应答全网随机查询，实测空载上行约 4~5MB/分钟（峰值连接上千
   公网节点），找到自己人后这笔流量完全可以省掉。
 
@@ -535,15 +533,16 @@ ICMP 没有端口：`deny-all` 或没有匹配协议规则的 `allow-list` 会�
 | P2P 下载升级 | 下载校验成功后落盘 |
 
 凭证与本地程序 SHA-256 不一致时自动失效（只记 `本地无有效分发凭证`），
-绝不把旧二进制当新版本转发出去。⚠️ 容器环境整个机制禁用（更新交给编排层），
-所以**种子得靠裸机节点承担**——全网裸机节点都丢掉凭证，P2P 升级链就断了。
+绝不把旧二进制当新版本转发出去。官方容器镜像内置常驻监督器（详见
+[`docs/docker-auto-update.md`](./docs/docker-auto-update.md)），可在不挂载
+`docker.sock` 的前提下安全执行签名自更新与崩溃自动回滚。
 
-`dev` 构建和容器环境自动禁用该机制。私有 GitHub 仓库的主动检查更新可通过
+`dev` 构建自动禁用 P2P 自动更新。私有 GitHub 仓库的主动检查更新可通过
 `github_token` 或 `GITHUB_TOKEN` 提供只读令牌。
 
 ## SDK
 
-Lanet 提供七套 SDK / 接入形态：
+Lanet 提供八套 SDK / 接入形态：
 
 | SDK | 接入方式 | TUN | 典型场景 |
 |---|---|:---:|---|
@@ -551,6 +550,7 @@ Lanet 提供七套 SDK / 接入形态：
 | [Web SDK](./sdk/web/README.md) | 浏览器/Node 直接运行 js-libp2p（需打包器） | 否 | 网页与 Go 节点互开流 |
 | [H5 SDK](./sdk/h5/README.md) | libp2p 直连；**单文件 `<script>` 直引，免 npm / 免打包器** | 否 | H5 页面、静态站点、uni-app 编译到 H5 |
 | [Unity SDK](./sdk/unity/README.md) | ws-gateway 网关（跨平台）；或 AAR 直接入群（仅 Android） | Android 是 | Unity 游戏客户端、手机联机 |
+| [Godot SDK](./sdk/godot/addons/lanet/README.md) | 经 ws-gateway 接入（`MultiplayerPeer` / `@rpc`） | 否 | Godot 4 多人联机 |
 | [C# SDK](./sdk/csharp/README.md) | 经 ws-gateway 接入 | 否 | .NET、MAUI、桌面应用 |
 | [uniapp SDK](./sdk/uniapp/README.md) | 经 ws-gateway 接入 | 否 | 小程序、H5、跨端应用 |
 | [Android 原生插件](./sdk/android-plugin/README.md) | AAR 直接入群（VpnService + gomobile） | 是 | 手机成为网络成员、uni-app 云打包 |
@@ -613,38 +613,6 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./app/agent/cmd/pvn-node
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./app/agent/cmd/pvn-node
 ```
 
-### 0.5.8 覆盖性实测
-
-2026-09-08 在 Windows amd64 与 Linux amd64 节点上完成了当前版本的运行时回归，节点
-虚拟 IP 为 `10.7.243.173` 和 `10.7.9.215`：
-
-- Windows → Linux、Linux → Windows 各 `100/100`，丢包率 `0%`；Linux 高频 `500/500`，丢包率 `0%`；
-- DF 模式下双向发送 1200/1360 字节 ICMP 均 `10/10` 成功，确认 TUN MTU 与分片边界；
-- TCP、UDP 双向主动连接和原文回显均成功；同时访问离线成员时，在线成员仍保持 `30/30`，离线目标不会阻塞数据面；
-- 控制面建群/邀请码入群/Relay、中继回退、Standalone DHT+mDNS、身份持久化、虚拟域名、
-  防火墙、端口转发、控制台热更新、密码认证、更新检查、重启和退出入口均完成回归；
-- `go test ./...`、`go test -race ./...`、`go vet ./...` 以及 Windows amd64、Linux amd64、
-  Linux arm64 交叉编译均通过。
-
-重启属于进程级重建：API 通常约 2 秒恢复，P2P 路由和邻居表还需要短暂收敛。重启后等待
-约 10 秒，双向 ping 恢复 `20/20`、`0%` 丢包；这不是热重启承诺，业务侧应为重启窗口准备重试。
-
-Windows 首次生成 `lanet.json` 时自动打开控制台页签；升级、重启或普通再次启动只记录
-“跳过自动打开控制台页签”，不会重复打开浏览器。`<节点名>.lanet`、短名等名称只由
-Lanet SDK 在成员表内解析，当前不会自动注册到 Windows/Linux 系统 DNS，因此系统自带的
-`ping <节点名>.lanet` 仍需要额外的 DNS 或 hosts 配置。
-
-历史真机验证：
-
-| 日期 | 环境 | 已验证内容 |
-|---|---|---|
-| 2026-09-04 | 2 台 Linux + 1 台 Windows | 托管模式建群/入组/NetMap、6 个方向直连、relay 兜底、权限边界、SQLite 重启恢复 |
-| 2026-09-05 | 不同物理网络的 Standalone 节点 | 公共 DHT 冷启动、私有 DHT 发现、DCUtR/QUIC 打洞，双向 direct RTT 7-13ms |
-| 2026-09-08 | Windows + Linux | TUN 双向回包、跨 `/24` 虚拟 IP、Windows 单播路由与邻居处理 |
-| 2026-09-14 | Windows + 公网 VPS（Linux 容器） | 修复 TUN 读循环遇错即退（0.5.37）；容器端口转发把虚拟网端口接到宿主服务；私有种子冷启动重连；日志自动轮转（0.5.38）；已是好友的节点不再滞留在「附近」列表（0.5.39）；服务模式身份路径漂移导致 PeerID/虚拟 IP 改变（0.5.40）；被动发现不再伪造「连接申请」（0.5.41）；「附近/待审批」不再显示本机自己、列表改为卡片式（0.5.42）；P2P 自更新分发凭证丢失导致升级链整体断掉 + 巡检改为启动 30s 首轮、5 分钟/轮（0.5.43） |
-
-以上是对应日期的验证记录，不替代当前提交的自动化测试结果。
-
 ## CI/CD
 
 版本号唯一来源是 [`VERSION`](./VERSION)。
@@ -695,12 +663,14 @@ app/
   relay/                    独立 Circuit Relay v2 服务
   gateway/                  C#/uniapp 的 WebSocket 网关（Unity 链路 1 也用它）
 sdk/
-  go/lanet/                 Go SDK
+  go/lanet/                 Go SDK（含嵌入式 Web 控制台）
+  go/mobile/                gomobile 绑定层（编译产出 lanet.aar）
   web/                      浏览器/Node SDK
   h5/                       H5 单文件直引包（Web SDK 的产物 + H5 便利层）
   csharp/                   .NET/MAUI SDK（ws-gateway 客户端）
+  godot/                    Godot 4 MultiplayerPeer 插件（ws-gateway 客户端）
   uniapp/                   uniapp/小程序 SDK（ws-gateway 客户端）
-  android/                  gomobile 绑定层（com.lanet.mobile.Node）
+  android/                  Android 宿主 App（VpnService + WebView 控制台）
   android-plugin/           uni-app 原生插件工程（AAR 交付，VpnService 真入网）
   unity/                    Unity UPM 包（网关客户端 + Android 本地节点）
   uniapp-demo/              uni-app 示例工程

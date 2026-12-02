@@ -188,7 +188,6 @@ func TestRouterForwardsBothWays(t *testing.T) {
 		t.Fatalf("dst = %s, want %s", dst, net.IP(ipB[:]))
 	}
 	_ = injectA
-	_ = protocolOf
 }
 
 // TestRouterOfflineDestinationDoesNotBlockOthers 回归验证：一个离线目标的慢拨号

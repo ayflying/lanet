@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -46,7 +47,7 @@ func main() {
 			{Name: "mode", Short: "m", Default: "join", Brief: "create=创建群组; join=凭邀请加入"},
 			{Name: "invite", Short: "i", Default: "", Brief: "邀请码（join 模式必填）"},
 			{Name: "name", Short: "n", Default: "", Brief: "节点名称（必填）"},
-			{Name: "os", Default: defaultOS(), Brief: "操作系统标识"},
+			{Name: "os", Default: runtime.GOOS, Brief: "操作系统标识"},
 			{Name: "group", Short: "g", Default: "default", Brief: "群组名称（create 模式）"},
 			{Name: "tun", Short: "t", Default: "pvn0", Brief: "TUN 网卡名"},
 			{Name: "mtu", Default: "1400", Brief: "TUN MTU"},
@@ -90,7 +91,8 @@ func runAgent(ctx context.Context, parser *gcmd.Parser) {
 	// RelaySource 提供 relay 候选：AutoRelay 会据此尽早连接 relay 并完成预约，
 	// 使本节点可被其他成员经中继访问（否则对端走中继时会被 NO_RESERVATION 拒绝）。
 	// relay 候选地址来自控制面 /v1/relays/candidates，先建轻量 client 再建 host。
-	peerSource := peersource.NewClient(ctlURL).AutoRelayPeerSource()
+	peerClient := peersource.NewClient(ctlURL)
+	peerSource := peerClient.AutoRelayPeerSource()
 	hostSpec := p2pkit.HostSpec{
 		UserAgent:   "pvn-agent/" + version,
 		RelaySource: peerSource,
@@ -139,7 +141,7 @@ func runAgent(ctx context.Context, parser *gcmd.Parser) {
 		if err != nil {
 			log.Fatalf("创建 TUN 网卡: %v", err)
 		}
-		if err = configureTUN(tunName, myIP, 24); err != nil {
+		if err = tundevice.ConfigureTUN(tunName, myIP, 24); err != nil {
 			_ = device.Close()
 			log.Fatalf("配置 TUN 网卡地址: %v", err)
 		}
@@ -186,7 +188,7 @@ func runAgent(ctx context.Context, parser *gcmd.Parser) {
 		log.Printf("relay 预约完成，可被组内成员经中继访问")
 	}
 
-	tunnelSvc := tunnelsvc.New(node, netmapCli, newRelayCandidates(ctlURL))
+	tunnelSvc := tunnelsvc.New(node, netmapCli, peerClient)
 	router := tundevice.New(device, tunnelSvc)
 	router.SetFirewall(fw)
 	router.SetLocalIP(func() netip.Addr {

@@ -29,9 +29,8 @@ func TestPendingExplicitHandshake(t *testing.T) {
 			var autoCalls, pendingCalls int
 			var pendingPeer, pendingName string
 			da, err := New(ctx, ha, Config{
-				NetworkKey:    "grp-pending-explicit-" + name,
-				Name:          "receiver",
-				HasKnownPeers: func() bool { return false },
+				NetworkKey: "grp-pending-explicit-" + name,
+				Name:       "receiver",
 				IsTrusted: func(id string) bool {
 					mu.Lock()
 					defer mu.Unlock()
@@ -58,9 +57,8 @@ func TestPendingExplicitHandshake(t *testing.T) {
 				t.Fatalf("new A: %v", err)
 			}
 			db, err := New(ctx, hb, Config{
-				NetworkKey:    "grp-pending-explicit-" + name,
-				Name:          "applicant",
-				HasKnownPeers: func() bool { return false },
+				NetworkKey: "grp-pending-explicit-" + name,
+				Name:       "applicant",
 			})
 			if err != nil {
 				t.Fatalf("new B: %v", err)

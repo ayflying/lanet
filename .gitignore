@@ -7,9 +7,8 @@ manifest/output/
 resource/output/
 .idea/
 .vscode/
-.codegraph/
 .testbin/
-.workbuddy/
+.dsh/
 node_modules/
 # 发布签名私钥等机密文件（严禁入库）
 secrets/
@@ -28,6 +27,7 @@ sdk/go/mobile/*.aar
 sdk/go/mobile/*-src.jar
 sdk/go/mobile/*-sources.jar
 sdk/android/.gradle/
+sdk/android/.kotlin/
 sdk/android/build/
 sdk/android/app/build/
 sdk/android/local.properties
@@ -45,6 +45,7 @@ sdk/android/*.keystore.b64
 # 提交它能让本地与 CI 用同一套 Gradle 版本（见 docs/android-release.md）。
 sdk/android-plugin/**/build/
 sdk/android-plugin/**/.gradle/
+sdk/android-plugin/**/.kotlin/
 sdk/android-plugin/plugin/local.properties
 # uni-app 插件交付包里的 aar 都是现场编译产物，合计 40MB+，不入库：
 #   lanet.aar        ← sdk/go/mobile 用 gomobile 产出

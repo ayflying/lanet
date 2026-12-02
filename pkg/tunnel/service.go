@@ -351,10 +351,6 @@ func (s *Service) openViaRelay(ctx context.Context, target peer.ID, protos ...li
 		}
 		attempted++
 		connectCtx, cancel := context.WithTimeout(ctx, budget)
-		// At most two concrete addresses per candidate; no peerstore pollution.
-		if len(circuitAddrs) > 2 {
-			circuitAddrs = circuitAddrs[:2]
-		}
 		var stream network.Stream
 		for _, addr := range circuitAddrs {
 			// Each actual relay dial consumes global attempt budget as well as

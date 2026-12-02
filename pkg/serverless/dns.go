@@ -221,9 +221,6 @@ func (d *DNSServer) serveTCP(conn net.Conn) {
 		if n == 0 {
 			return
 		}
-		if n > dnsMaxMsgSize {
-			return // 超出 DNS over TCP 报文上限，视为畸形，终止连接
-		}
 		msg := make([]byte, n)
 		if _, err := ioReadFull(conn, msg); err != nil {
 			return

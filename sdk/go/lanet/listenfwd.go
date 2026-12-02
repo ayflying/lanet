@@ -102,7 +102,7 @@ func (c *Client) startListenForward(ctx context.Context, f LANForward) {
 	if f.Listen <= 0 || f.Listen > 65535 || f.Target == "" {
 		return
 	}
-	key := listenKey(f.Listen)
+	key := f.Listen
 	c.lfMu.Lock()
 	if ctx.Err() != nil || (c.rootCtx != nil && c.rootCtx.Err() != nil) {
 		c.lfMu.Unlock()
@@ -133,7 +133,7 @@ func (c *Client) startListenForward(ctx context.Context, f LANForward) {
 
 // stopListenForward 停止并移除某端口的监听（映射表删除该项时调用）。
 func (c *Client) stopListenForward(listen int) {
-	key := listenKey(listen)
+	key := listen
 	c.lfMu.Lock()
 	fl, ok := c.lfListeners[key]
 	if ok {
@@ -256,5 +256,3 @@ func (c *Client) proxyToTarget(ctx context.Context, fl *fwdListener, conn net.Co
 	_ = conn.Close()
 	_ = target.Close()
 }
-
-func listenKey(port int) int { return port }

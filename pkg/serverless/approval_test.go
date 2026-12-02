@@ -233,43 +233,6 @@ func TestNoTrustCallbackKeepsLegacyBehavior(t *testing.T) {
 	}
 }
 
-// TestEmptyAddressBookSkipsFindProviders 流量控制：地址簿为空（首次启动）
-// 时不做主动 DHT 查找（只保留自身 Provide 广播，让别人能找到我）。
-func TestEmptyAddressBookSkipsFindProviders(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	empty := true
-	h := testHost(t, false)
-	d, err := New(ctx, h, Config{
-		NetworkKey:    "grp-flow",
-		Name:          "solo",
-		HasKnownPeers: func() bool { return !empty },
-	})
-	if err != nil {
-		t.Fatalf("new discovery: %v", err)
-	}
-	if err = d.Start(ctx); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	if d.knownPeers() {
-		t.Fatalf("地址簿为空时 knownPeers 应为 false")
-	}
-	// 地址簿有内容后恢复查找。
-	empty = false
-	if !d.knownPeers() {
-		t.Fatalf("地址簿非空时 knownPeers 应为 true")
-	}
-	// 未传 HasKnownPeers 时保持历史行为（每轮查找）。
-	d2, err := New(ctx, testHost(t, false), Config{NetworkKey: "grp-flow2"})
-	if err != nil {
-		t.Fatalf("new discovery 2: %v", err)
-	}
-	if !d2.knownPeers() {
-		t.Fatalf("未配置 HasKnownPeers 时应保持历史行为（返回 true）")
-	}
-}
-
 // TestRequestConnectPendingUntrusted 本地未授权时不能伪造收到的待审批申请。
 func TestRequestConnectPendingUntrusted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

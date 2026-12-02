@@ -116,20 +116,10 @@ func handleWindowsServiceCommand() (bool, error) {
 	return true, nil
 }
 
-// setupServiceHelperLog 把辅助进程的标准日志接到节点日志文件，锚点与主进程
-// 一致（配置文件目录；无 -config 参数时退回 exe 目录——服务场景下二者相同）。
+// setupServiceHelperLog 把辅助进程的标准日志接到节点日志文件（-service-restart
+// 仅传单参数，服务场景下日志落在 exe 同目录）。
 func setupServiceHelperLog() {
 	dir := filepath.Dir(selfExe())
-	for i, a := range os.Args[1:] {
-		if v, ok := strings.CutPrefix(a, "-config="); ok {
-			dir = filepath.Dir(v)
-			break
-		}
-		if (a == "-config" || a == "--config") && i+2 <= len(os.Args[1:]) {
-			dir = filepath.Dir(os.Args[1:][i+1])
-			break
-		}
-	}
 	if lf, err := newRotatingFile(filepath.Join(dir, "lanet.log"), logMaxSize, logMaxBackups); err == nil {
 		log.SetOutput(tolerantWriter{[]io.Writer{lf}})
 	}

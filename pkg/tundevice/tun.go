@@ -23,16 +23,6 @@ type Device interface {
 	Close() error
 }
 
-// Events 返回设备事件通道的封装（真实设备才有意义，内存实现返回空通道）。
-func Events(d Device) <-chan tun.Event {
-	if real, ok := d.(tun.Device); ok {
-		return real.Events()
-	}
-	ch := make(chan tun.Event)
-	close(ch)
-	return ch
-}
-
 // NewNative 创建真实 TUN 设备。Windows 需要 Wintun，且进程需管理员权限。
 func NewNative(name string, mtu int) (Device, error) {
 	device, err := tun.CreateTUN(name, mtu)

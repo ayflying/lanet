@@ -5,6 +5,7 @@ package tundevice
 import (
 	"fmt"
 	"net"
+	"syscall"
 	"unsafe"
 )
 
@@ -60,7 +61,7 @@ type mibIPNetRow2 struct {
 }
 
 var (
-	iphlpapi                  = newLazyDLL("iphlpapi.dll")
+	iphlpapi                  = syscall.NewLazyDLL("iphlpapi.dll")
 	procCreateIpNetEntry2     = iphlpapi.NewProc("CreateIpNetEntry2")
 	procSetIpNetEntry2        = iphlpapi.NewProc("SetIpNetEntry2")
 	procDeleteIpNetEntry2     = iphlpapi.NewProc("DeleteIpNetEntry2")

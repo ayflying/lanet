@@ -308,9 +308,6 @@ function saveFirewall() {
     return { mode, rules: (S.rules || []).slice() };
   });
 }
-function saveForwards() {
-  return networkRulesUpdate('forwards', () => ({ forwards: (S.forwards || []).slice() }));
-}
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { networkPort, networkIP, networkSource, parseNetworkRule, parseNetworkForward, parseNetworkBatch, networkRuleKey, networkProtocolLabel };

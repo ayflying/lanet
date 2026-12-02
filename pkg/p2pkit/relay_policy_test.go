@@ -52,7 +52,7 @@ func testNodeRelayTransfer(t *testing.T, duration time.Duration) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reservation.LimitDuration != relayCircuitDuration || reservation.LimitData != uint64(relayCircuitBytes) {
+	if reservation.LimitDuration != relayCircuitDuration || reservation.LimitData != uint64(DefaultRelayCircuitMB)<<20 {
 		t.Fatalf("中继硬预算不匹配: duration=%s data=%d", reservation.LimitDuration, reservation.LimitData)
 	}
 	const proto protocol.ID = "/lanet/relay-policy-regression/1"

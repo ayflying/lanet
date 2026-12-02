@@ -524,7 +524,6 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 			AutoAccept:             c.maybeAutoAccept,
 			AutoReaccept:           c.maybeAutoReaccept,
 			OnPending:              c.onPendingRequest,
-			HasKnownPeers:          c.hasKnownPeers,
 			IsUnfriended:           c.isUnfriendedPeer,
 			IsUnfriendedNotified:   c.isUnfriendedNotifiedPeer,
 			MarkUnfriendedNotified: c.markUnfriendedNotifiedPeer,

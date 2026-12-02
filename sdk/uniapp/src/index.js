@@ -295,8 +295,6 @@ export class GatewayClient {
   }
 }
 
-let nextLocalID = 0
-
 /** GatewayStream 一条双向流（网关侧网格流的客户端视图）。 */
 export class GatewayStream {
   /**

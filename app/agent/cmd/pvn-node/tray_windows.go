@@ -5,7 +5,6 @@ package main
 import (
 	_ "embed"
 	"os/exec"
-	"runtime"
 	"sync"
 
 	"github.com/getlantern/systray"
@@ -67,12 +66,8 @@ func openBrowser(url string) {
 	if url == "" {
 		return
 	}
-	if runtime.GOOS == "windows" {
-		// rundll32 不产生新的控制台窗口，适合 windowsgui 无黑框场景。
-		if err := exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start(); err != nil {
-			println("打开浏览器失败:", err.Error())
-		}
-		return
+	// rundll32 不产生新的控制台窗口，适合 windowsgui 无黑框场景。
+	if err := exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start(); err != nil {
+		println("打开浏览器失败:", err.Error())
 	}
-	_ = exec.Command("xdg-open", url).Start()
 }

@@ -355,11 +355,6 @@ func (t *virtualIPTable) dropLocked(peerID string) {
 	}
 }
 
-// occupiedLocked 该地址是否已被本群某个 PeerID 占用。
-func (t *virtualIPTable) occupiedLocked(ip string) bool {
-	return len(t.ipOwners[ip]) > 0
-}
-
 // ---- 只读状态（供控制台展示） ----
 
 // VirtualIPConflict 一条虚拟 IP 冲突裁决记录。

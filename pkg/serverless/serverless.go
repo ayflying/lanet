@@ -221,11 +221,6 @@ type Config struct {
 	// OnPending 陌生节点申请连接（未信任且未自动放行）时上报，
 	// 由上层持久化到待审批列表并在控制台展示。可能被并发调用。
 	OnPending func(peerID string, addrs []string, name string)
-	// HasKnownPeers 地址簿中是否有已知节点。返回 false（首次启动、地址簿为空）
-	// 时跳过主动 DHT 查找（FindProviders），只保留自身 Provide 广播——
-	// 让别人能找到我，但自己不产生查询流量。
-	// nil = 不启用该优化（按历史行为每轮查找）。
-	HasKnownPeers func() bool
 	// IsUnfriended 查询本机是否主动删除过该节点（删除好友墓碑）。
 	// 墓碑存在时回「unfriended」拒绝标记（首次，一次性告知）或按未审批
 	// 申请处理（告知已送达后）——删除不是拉黑，恢复仍由用户显式批准。
@@ -239,9 +234,6 @@ type Config struct {
 	// MarkUnfriendedNotified 标记「已被删除」的告知已送达（首次握手回
 	// unfriended 后调用；上层也可在删除推送确认送达时提前置位）。
 	MarkUnfriendedNotified func(peerID string)
-	// ClearUnfriended 保留用于源码兼容；发现服务不再自动消费删除墓碑。
-	// 删除仅由用户显式重新添加/批准解除，防止 auto_accept 复活。
-	ClearUnfriended func(peerID string)
 	// OnUnfriendReceived 删除好友关系被确认时回调，两种触发路径：
 	//   1) 收到对端在线时的 unfriend 协议推送（对端主动删除了本机）；
 	//   2) 本机出向握手收到 rejection=unfriended（对端早已删除本机、此前离线）。
@@ -872,15 +864,6 @@ func (d *Discovery) trustPolicyPassive(peerID string, addrs []string, name strin
 		return true
 	}
 	return false
-}
-
-// knownPeers 地址簿是否有已知节点（决定是否值得发起 DHT 查找）。
-// HasKnownPeers 为 nil 时返回 true（保持历史行为：每轮都查找）。
-func (d *Discovery) knownPeers() bool {
-	if d.cfg.HasKnownPeers == nil {
-		return true
-	}
-	return d.cfg.HasKnownPeers()
 }
 
 // trustedNow 该节点当前是否已被信任（直接问 IsTrusted，不走审批门的

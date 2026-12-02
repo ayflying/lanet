@@ -61,18 +61,6 @@ func TestDecodeRejectsGarbage(t *testing.T) {
 	}
 }
 
-func TestEncodeFromMultiaddr(t *testing.T) {
-	code := EncodeFromMultiaddr(multiStr)
-	want := "lanet://" + validID + "@1.2.3.4:4001"
-	if code != want {
-		t.Fatalf("EncodeFromMultiaddr 出错：got %q want %q", code, want)
-	}
-	// 无 /p2p 段的 multiaddr 应返回空串。
-	if got := EncodeFromMultiaddr("/ip4/1.2.3.4/tcp/4001"); got != "" {
-		t.Fatalf("无 p2p 段应返回空串，got %q", got)
-	}
-}
-
 func TestToMultiaddrs(t *testing.T) {
 	code := Encode(validID, "1.2.3.4:4001")
 	id, addrs, err := ToMultiaddrs(code)

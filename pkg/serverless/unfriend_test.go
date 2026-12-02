@@ -137,16 +137,12 @@ func TestUnfriendOfflineSelfHeal(t *testing.T) {
 
 	// A 视 B 为已删除（墓碑），且不信任 B；B 仍信任 A（模拟 A 删了 B 但
 	// B 还不知道）。B 主动连 A 握手。
-	var cleared []string
 	da, err := New(ctx, ha, Config{
 		NetworkKey:   "grp-uf-off",
 		Name:         "node-a",
 		IsTrusted:    func(string) bool { return false },
 		OnPending:    func(string, []string, string) { /* 墓碑命中前不该到这里 */ },
 		IsUnfriended: func(string) bool { return true }, // A 删过 B
-		ClearUnfriended: func(peerID string) {
-			cleared = append(cleared, peerID)
-		},
 	})
 	if err != nil {
 		t.Fatalf("new A: %v", err)

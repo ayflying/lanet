@@ -149,18 +149,3 @@ func nodeView(n node.Node) model.NodeView {
 		EnrolledAt:  n.EnrolledAt,
 	}
 }
-
-// 本地注册与获取（gf 规范：logic 实现后注册到 service 接口）。
-var (
-	localService service.IGroup
-)
-
-// Register 注册服务实例（ctl 启动时调用一次）。
-func Register(svc service.IGroup) {
-	localService = svc
-}
-
-// Service 返回已注册的服务实例。
-func Service() service.IGroup {
-	return localService
-}

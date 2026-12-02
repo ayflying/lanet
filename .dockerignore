@@ -6,8 +6,8 @@ secrets/
 .env.*
 .git/
 .cg/
+.dsh/
 .testbin/
-.workbuddy/
 .tmp*/
 .myindex-*
 tmp/
@@ -20,8 +20,4 @@ sdk/uniapp-demo/nativeplugins/
 **/*.log
 **/*.exe
 **/*.test
-fullreg.txt
-racelog.txt
-winlog.txt
-query
 codegraph.json

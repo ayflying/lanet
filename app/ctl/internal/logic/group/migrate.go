@@ -136,13 +136,6 @@ func (s *store) Version(ctx context.Context) (int, error) {
 	return s.currentVersion(ctx)
 }
 
-// BackupCheckpoint 将 WAL 落盘合并进主库文件（安全备份前置步骤）。
-// PRAGMA 失败不致命（可能库只读），静默继续。
-func (s *store) BackupCheckpoint(ctx context.Context) error {
-	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	return nil
-}
-
 // =================================================================================
 // 修复与搬迁
 // =================================================================================

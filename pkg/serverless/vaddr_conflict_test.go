@@ -187,10 +187,10 @@ func TestVirtualIPCrossGroupNotConflict(t *testing.T) {
 	ta.syncLocked(groupA, []string{"shared-peer"})
 	tb := newVirtualIPTable()
 	tb.syncLocked(groupB, []string{other})
-	if !ta.occupiedLocked(target) || !tb.occupiedLocked(target) {
+	if len(ta.ipOwners[target]) == 0 || len(tb.ipOwners[target]) == 0 {
 		t.Fatal("两张跨群占用表应各自独立记录同一地址")
 	}
-	if ta.occupiedLocked(DeriveVirtualIP(groupB, other)) && DeriveVirtualIP(groupB, other) != target {
+	if otherIP := DeriveVirtualIP(groupB, other); len(ta.ipOwners[otherIP]) > 0 && otherIP != target {
 		t.Fatal("群 A 占用表串到了群 B 的地址")
 	}
 }
@@ -237,9 +237,6 @@ func TestVirtualIPTableSyncReleaseAndIdempotent(t *testing.T) {
 	}
 	if _, ok := table.peerIPs[b]; ok {
 		t.Fatal("移除后仍残留 b 的 IP 索引")
-	}
-	if table.occupiedLocked(DeriveVirtualIP(groupKey, b)) && b == a {
-		t.Fatal("不可达")
 	}
 	if len(table.ipOwners[base]) != 1 || table.ipOwners[base][0] != a {
 		t.Fatalf("基础地址占用者应只剩 a，实际 %v", table.ipOwners[base])

@@ -958,18 +958,6 @@ func (r *Router) pumpFromStream(flow *peerFlow) {
 	}
 }
 
-// protoName IP 协议号转名称（日志用）。
-func protoName(n byte) string {
-	switch n {
-	case 6:
-		return "tcp"
-	case 17:
-		return "udp"
-	default:
-		return fmt.Sprintf("ip:%d", n)
-	}
-}
-
 func newPeerFlow(stream network.Stream, target, initiator peer.ID, addrs []string) *peerFlow {
 	flow := &peerFlow{stream: stream, peer: target, initiator: initiator}
 	flow.lastActive.Store(time.Now().UnixNano())
@@ -1126,13 +1114,3 @@ func (r *Router) closeRetiredFlow(flow *peerFlow, reason string, closed bool) {
 	_ = flow.stream.Close()
 	r.scheduleForceReset(flow)
 }
-
-// 有用的小工具：把 IPv4 头中的协议字段取出来（TCP=6 UDP=17），调试用。
-func protocolOf(packet []byte) byte {
-	if len(packet) < 20 {
-		return 0
-	}
-	return packet[9]
-}
-
-var _ = binary.BigEndian // 保留引用，后续分片/校验和扩展用

@@ -386,22 +386,6 @@ func (c *Client) onPendingRequest(peerID string, addrs []string, name string) {
 	c.logf("收到陌生节点 %s 的连接申请，已加入待审批列表（控制台可同意/拒绝）", shortPeer(peerID))
 }
 
-// hasKnownPeers 供 serverless 流量控制使用：地址簿里是否有已知节点。
-// 为空（首次启动）时不做主动 DHT 查找，只保留自身广播。
-func (c *Client) hasKnownPeers() bool {
-	if c.peers == nil {
-		// 无地址簿时退回历史行为：允许查找（避免完全失去发现能力）。
-		return true
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	exists, err := c.peers.HasPeers(ctx, false)
-	if err != nil {
-		return true
-	}
-	return exists
-}
-
 // isUnfriendedPeer 供 serverless 审批门使用：本机是否主动删除过该节点
 // （墓碑）。已删除节点首次再来握手时，协议层回明确的 unfriended 拒绝
 // 标记（一次性告知），之后按未审批申请处理——删除不是拉黑，真实

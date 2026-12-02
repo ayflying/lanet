@@ -11,8 +11,7 @@ import (
 const (
 	// 单条本群中继电路默认硬上限：最长 10 分钟、单向 32 MiB（可在配置中调整）。
 	// 既满足正常隧道通信，又锁死单流风险；断开重连还会继续消耗准入窗口、全局速率与小时总流量配额。
-	relayCircuitDuration       = 10 * time.Minute
-	relayCircuitBytes    int64 = int64(DefaultRelayCircuitMB) << 20
+	relayCircuitDuration = 10 * time.Minute
 )
 
 // relayResources 构造 Circuit Relay v2 资源上限（单条电路由配置决定，其余预约/槽位为固定硬上限）。

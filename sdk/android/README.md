@@ -11,11 +11,13 @@ sdk/android/
 │   ├── libs/lanet.aar              ← 需自行编译，已在 .gitignore 中忽略
 │   └── src/main/
 │       ├── AndroidManifest.xml     VpnService 声明 + BIND_VPN_SERVICE + 前台服务
-│       ├── java/com/lanet/demo/
-│       │   ├── LanetBridge.kt          对 AAR 的薄封装（唯一改动面）
+│       ├── java/com/ayflying/lanet/
+│       │   ├── LanetBridge.kt          对 AAR 的薄封装
 │       │   ├── LanetVpnService.kt      两阶段建卡 + 前台服务
 │       │   ├── VpnAuthProxyActivity.kt 承接 VPN 授权弹窗（透明 Activity）
-│       │   └── MainActivity.kt         验证用面板（纯代码搭 UI，零 res 布局）
+│       │   ├── StartScreen.kt          启动与配置界面
+│       │   ├── ConsoleWebView.kt       内置 Web 控制台承载页
+│       │   └── MainActivity.kt         主入口 Activity
 │       └── res/                        图标与 app_name
 └── dist/                           构建产物输出，已忽略
 ```
@@ -113,16 +115,15 @@ adb shell am start -n com.ayflying.lanet/.MainActivity \
 
 ## 四、验证清单
 
-UI 里「刷新状态 / 成员」按钮下方会打出状态区（虚拟 IP、网络组、**入向防火墙**、虚拟网卡
-是否已接管、成员/待审批/已信任列表）。整页可滚动，状态区在下方，别以为没显示。
-（「附近列表」已在 0.5.109 随功能删除；`nearby()` 接口保留但恒返回 `[]`。）
+启动后应用通过内置 WebView 呈现与桌面端一致的 Web 控制台（可查看虚拟 IP、网络组、
+成员链路、待审批列表、公网入口与防吸血配额）。
 
 ```bash
 # 手机 → 群内成员（应 0% 丢包）
-adb shell ping -c 4 10.7.207.102
+adb shell ping -c 4 10.7.1.1
 
 # 群内成员 → 手机（反向，靠 allow-all 防火墙放行）
-ping -n 4 10.7.144.45
+ping -n 4 10.7.1.2
 ```
 
 日志判据（`adb logcat | grep GoLog`）：

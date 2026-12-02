@@ -112,7 +112,7 @@ client.OnStream(func(stream lanet.Stream) {
 | `DialTimeout` | time.Duration | `8s` | 开流超时 |
 | `Quiet` | bool | `false` | 为 true 时不打日志 |
 | `Standalone` | bool | `false` | 无服务器模式：不依赖 ctl/relay，DHT+mDNS 自动发现组网 |
-| `NetworkKey` | string | `""` | Standalone 专用：网络密钥。留空 = 默认公共网络密钥（所有留空节点互通，群身份与历史派生一致）；相同密钥 = 私有网络 |
+| `NetworkKey` | string | `""` | Standalone 专用：网络密钥。留空 = 按本机身份派生的专属默认网络（不与所有零配置节点混网）；相同密钥 = 私有网络互通 |
 | `Channel` | string | `lanet.ChannelSDK` | Standalone 专用：分发渠道，参与群组身份派生。SDK 构建默认与官方发行版网络互相隔离（相同 NetworkKey 也不互通）；确需互通显式设为 `"official"` |
 | `Bootstrap` | []string | `[]` | Standalone 专用：引导节点 multiaddr（已在网成员地址作为私有 DHT 种子；`lanet.DefaultBootstrap` 为公共引导，仅在开启公共兜底时使用） |
 | `EnablePublicDHT` | bool | `false` | Standalone 专用：启用公共 DHT 临时引导（v0.5.16 起默认关闭以省流量）。开启后仅用于跨网冷启动，连上同群成员立即自动退出，超时未连上也自动退出 |
@@ -222,23 +222,7 @@ info 协议同群校验四层全部隔离。这是软边界：显式设置 `Conf
   每台节点都是私有种子）可加速入网；**推荐**用种子而非公共 DHT——纯私有、
   零公共流量、确定可达；纯局域网靠 mDNS 自动发现。
 
-**跨网络实测结论（2026-09-05，三节点 Docker 部署）**：两个处于不同物理局域网、
-公网入向均不可达的节点（A：192.168.50.x 家宽 + 运营商 NAT；B：另一局域网），
-凭相同 NetworkKey + 公共 DHT 引导：
-
-- 数十秒内经 DHT 互相发现并拿到对方 NAT 映射公网地址；
-- **DCUtR/QUIC 打洞成功，双向 `via=direct`，rtt 7-13ms 持续稳定**——
-  全程无自有服务器；
-- 第三个双宿节点（同属两个局域网）作为成员/中继加入后双向 direct 可达，
-  印证「可达成员自动成为网络内服务端」的设计。
-
-已验证（2026-09-05，本机 e2e `pvn-serverless-check` + `go test ./pkg/serverless/`，
-libp2p v0.49 + kad-dht v0.42）：相同 NetworkKey 双节点无 ctl/relay，
-双 DHT 模式互发现（私有来源标记 `dht-private`）+ info 交换，
-按派生虚拟 IP 双向 echo 直连往返 PASS；单测覆盖 info 往返、hop 中继预约、
-网络密钥隔离语义与「关闭公共兜底的纯私有 DHT 发现」。
-
-实测注意事项：
+部署注意事项：
 
 - **容器部署必须持久化身份**：挂载 `/data` 卷并保持 `LANET_IDENTITY=/data/node.key`，
   否则每次重启 PeerID/虚拟 IP 都变，旧记录还会在 DHT 里残留一段时间
@@ -430,15 +414,6 @@ conn, err := client.DialPortFWD(ctx, lanet.PortFWDTarget{
 
 **Q：portfwd 转发后回程数据被掐断？**
 已在 SDK 内处理（双向均结束才关闭连接）。请确保使用当前版本。
-
-## 实测记录
-
-- 2026-09-04：三机真机联测（2×Linux + Windows），6 方向直连 + relay 兜底 + 边界场景 + 重启恢复全过；
-- 2026-09-08：Windows/Linux 0.5.8 真机覆盖回归：双向 ping 各 100/100、Linux 高频
-  500/500，1200/1360 字节 DF ICMP 双向通过，TCP/UDP 双向 echo、离线成员隔离、重启
-  恢复和控制台生命周期入口通过；重启后约 10 秒链路收敛完成。
-- `go test ./...`、`go test -race ./...`、`go vet ./...`、托管模式/Standalone/
-  防火墙/身份四个 E2E 检查均通过。
 
 ## 能力边界
 

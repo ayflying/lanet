@@ -157,9 +157,6 @@ func TestConnectPeerUnknownIDSearches(t *testing.T) {
 		t.Fatalf("PeerID 应为 %s，实际 %s", ghostID, res.PeerID)
 	}
 	// 已记入地址簿并信任（对方上线后 addMember 过审批门直接建连）。
-	if !a.hasKnownPeers() {
-		t.Fatalf("查找中的节点应已记入地址簿（放开后续 DHT 查找流量门）")
-	}
 	if trusted, err := a.peers.IsTrusted(ctx, ghostID); err != nil || !trusted {
 		t.Fatalf("用户主动添加 = 本机已同意，应标记 trusted（err=%v）", err)
 	}
@@ -176,14 +173,6 @@ func TestConnectPeerRejectsGarbage(t *testing.T) {
 		if _, err := a.ConnectPeer(ctx, bad); err == nil {
 			t.Fatalf("非法输入 %q 应立刻报错", bad)
 		}
-	}
-}
-
-// TestEmptyAddressBookSkipsDHTSearch 流量控制：地址簿为空时不做主动 DHT 查找。
-func TestEmptyAddressBookSkipsDHTSearch(t *testing.T) {
-	a := newStandaloneClient(t, "node-flow", "grp-flow-e2e", filepath.Join(t.TempDir(), "f.db"))
-	if a.hasKnownPeers() {
-		t.Fatalf("新节点地址簿为空时 hasKnownPeers 应为 false（跳过主动 DHT 查找省流量）")
 	}
 }
 

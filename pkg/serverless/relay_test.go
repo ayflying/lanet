@@ -109,7 +109,7 @@ func TestRelayReservationContinuesAfterSuccess(t *testing.T) {
 	target := testHost(t, false)
 	first, second := testHost(t, true), testHost(t, true)
 	candidates := []peer.AddrInfo{{ID: first.ID(), Addrs: first.Addrs()}, {ID: second.ID(), Addrs: second.Addrs()}}
-	if err := reserveRelayCandidates(ctx, target, candidates); err != nil {
+	if err := (&Discovery{host: target}).reserveManaged(ctx, candidates); err != nil {
 		t.Fatal(err)
 	}
 	target.SetStreamHandler("/lanet/reservation-test/1", func(st network.Stream) { defer st.Close(); _, _ = io.Copy(st, st) })

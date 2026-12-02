@@ -48,7 +48,7 @@ func TestConnectMemberFallsBackToRelay(t *testing.T) {
 	callerHost := testHost(t, false)
 
 	// 目标节点在唯一可用中继上持有预约：standalone 节点的必备动作。
-	if err := reserveRelayCandidates(ctx, targetHost, []peer.AddrInfo{
+	if err := (&Discovery{host: targetHost}).reserveManaged(ctx, []peer.AddrInfo{
 		{ID: relayHost.ID(), Addrs: relayHost.Addrs()},
 	}); err != nil {
 		t.Fatalf("目标预约中继失败: %v", err)

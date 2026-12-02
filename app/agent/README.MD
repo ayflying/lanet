@@ -28,8 +28,10 @@ ID 互连 + 连接审批**模型：把对方节点 ID 填进控制台并点连�
 | `-config` | `LANET_CONFIG` | 配置路径；默认可执行文件同目录 `lanet.json` |
 | `-name` | `LANET_NAME` | 节点名称 |
 | `-key` | `LANET_NETWORK_KEY` | 网络密钥；留空 = 按本机身份派生的专属默认网络 |
-| `-bootstrap` | `LANET_BOOTSTRAP` | `none`（默认，纯私有、不接触任何公共设施）、`public`（需同时开启公共 DHT，否则被忽略）或逗号分隔的成员 multiaddr（连接种子） |
+| `-bootstrap` | `LANET_BOOTSTRAP` | 留空 = 使用内置入口种子；填入逗号分隔的成员 multiaddr = 完全覆盖内置入口（历史 `none`/`public` 字面量会被忽略） |
+| `-no-default-seed` | `LANET_NO_DEFAULT_SEED` | 关闭内置入口种子（默认 `false`）；开启且留空 `-bootstrap` 时只走私有 DHT + mDNS |
 | `-listen` | `LANET_LISTEN` | 逗号分隔的 libp2p 监听地址 |
+| `-advertise` | `LANET_ADVERTISE` | 自定义对外通告地址（`IP:端口` 或 multiaddr，替换系统自动枚举） |
 | `-console` | `LANET_CONSOLE` | 控制台地址；默认 `127.0.0.1:8900`，`-` 为关闭 |
 | `-console-password` | `LANET_CONSOLE_PASSWORD` | 控制台密码 |
 | `-fw` | `LANET_FW` | `deny-all`、`allow-list`、`allow-all` |
@@ -39,7 +41,11 @@ ID 互连 + 连接审批**模型：把对方节点 ID 填进控制台并点连�
 | `-public-dht` | `LANET_PUBLIC_DHT` | 启用公共 DHT 临时引导（v0.5.16 起默认关闭以省流量） |
 | `-public-dht-minutes` | `LANET_PUBLIC_DHT_MINUTES` | 公共 DHT 最长运行分钟数（默认 10；连上同网络成员或超时即自动退出） |
 | `-tun` | `LANET_TUN` | 虚拟网卡 TUN（`true`/`false`，默认 `true`）；容器/无权限环境自动降级 |
-| `-probe` | `LANET_PROBE` | 成员探测间隔（Go duration，如 `20s`/`1m`；默认 20s） |
+| `-probe` | `LANET_PROBE` | 成员探测间隔（Go duration，如 `5s`/`20s`；默认 5s） |
+| `-max-conns` | `LANET_MAX_CONNS` | 全机总连接数上限（默认 `256`，低水位自动裁剪空闲陌生连接，好友受保护） |
+| `-relay-rate-mb` | `LANET_RELAY_RATE_MB` | 全机中继总带宽上限（MB/s，默认 `2`；`0` = 禁止中继转发） |
+| `-relay-hourly-mb` | `LANET_RELAY_HOURLY_MB` | 全机每小时中继总流量硬闸（MB/小时，默认 `1024`） |
+| `-relay-circuit-mb` | `LANET_RELAY_CIRCUIT_MB` | 本群单条中继电路单向流量上限（MB，默认 `32`） |
 
 优先级是“显式命令行 > 环境变量 > `lanet.json` > 内置默认值”。节点配置保存后
 重启生效，防火墙和端口转发在控制台中热更新。
@@ -50,15 +56,22 @@ ID 互连 + 连接审批**模型：把对方节点 ID 填进控制台并点连�
 {
   "name": "node-a",
   "network_key": "private-network",
-  "bootstrap": "none",
+  "bootstrap": "",
+  "disable_default_seed": false,
   "console": "127.0.0.1:8900",
   "console_password": "",
   "firewall": "allow-all",
   "listen": "",
+  "advertise": "",
   "enable_public_dht": false,
   "public_dht_minutes": 10,
-  "probe_seconds": 20,
+  "probe_seconds": 5,
   "tun": true,
+  "tun_compression": true,
+  "max_conns": 256,
+  "relay_rate_mb": 2,
+  "relay_hourly_mb": 1024,
+  "relay_circuit_mb": 32,
   "require_approval": true,
   "auto_accept": false,
   "github_token": ""
@@ -135,7 +148,5 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./app/agent/cmd/pvn-node
 局域网转发和控制台热更新；`pvn-identity-check` 覆盖身份文件、稳定虚拟 IP、名称拨号
 和未知名称错误。
 
-2026-09-08 的 Windows/Linux 真机回归还验证了双向虚拟 IP ping、TCP/UDP、1200/1360
-字节 DF ICMP、500 次高频 ping、离线成员隔离和重启恢复。重启后 API 约 2 秒恢复，P2P
-链路需要短暂收敛；等待约 10 秒后双向 ping 恢复 0% 丢包。升级、重启和再次启动不会
-自动打开新的控制台页签，只有首次生成配置文件时会打开。
+重启属于进程级重建，API 恢复后 P2P 链路需数秒收敛；升级、重启和再次启动不会自动打开
+新的控制台页签，只有首次生成配置文件时会打开。

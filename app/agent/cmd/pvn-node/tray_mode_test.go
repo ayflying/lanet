@@ -225,11 +225,3 @@ func TestQueryTrayStatusLogsIn(t *testing.T) {
 		t.Errorf("虚拟 IP 解析错误: %q", st.virtualIP)
 	}
 }
-
-// TestNormalizeConsoleURLFromConfigFile 配置文件里写 0.0.0.0 时（VPS 容器常见），
-// 托盘要把它换成 127.0.0.1 才连得上。
-func TestNormalizeConsoleURLFromConfigFile(t *testing.T) {
-	if got := normalizeConsoleURL("0.0.0.0:8900"); !strings.HasPrefix(got, "http://127.0.0.1:") {
-		t.Errorf("0.0.0.0 应换成回环地址，实际 %q", got)
-	}
-}

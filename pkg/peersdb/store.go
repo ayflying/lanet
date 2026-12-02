@@ -96,9 +96,6 @@ ON CONFLICT(peer_id) DO UPDATE SET trusted = excluded.trusted, approved = 1`,
 		return err
 	}
 	if trusted {
-		// 历史遗留：旧版本 nearby 观察表里可能有该节点的行。附近功能已删除，
-		// 这里只做一次兜底清理（表不存在时忽略错误）。
-		_, _ = tx.ExecContext(ctx, `DELETE FROM nearby WHERE peer_id = ?`, peerID)
 		for _, table := range seedTables {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE peer_id = ?`, peerID); err != nil {
 				return err
@@ -339,8 +336,6 @@ func (d *DB) PruneSelf(ctx context.Context, selfPeerID string) (int64, error) {
 	}
 	var total int64
 	for _, q := range []string{
-		// 历史遗留的 nearby 行（附近功能已删除，仅做清理）。
-		`DELETE FROM nearby WHERE peer_id = ?`,
 		`DELETE FROM pending_requests WHERE peer_id = ?`,
 		`DELETE FROM unfriended WHERE peer_id = ?`,
 		`DELETE FROM peers WHERE peer_id = ?`,

@@ -12,17 +12,5 @@ import "context"
 // runTrayCompanion 非 Windows 平台不进入托盘伴侣模式。
 func runTrayCompanion() (bool, error) { return false, nil }
 
-// installTrayAutostart 非 Windows 平台无需注册托盘任务。
-func installTrayAutostart() error { return nil }
-
-// removeTrayAutostart 非 Windows 平台无需删除托盘任务。
-func removeTrayAutostart() error { return nil }
-
-// isTrayAutostartInstalled 非 Windows 平台恒为 false。
-func isTrayAutostartInstalled() bool { return false }
-
-// startTrayTaskNow 非 Windows 平台无操作。
-func startTrayTaskNow() {}
-
 // ensureTrayAutostartFromService 非 Windows 平台无操作（无 Session 0 隔离问题）。
 func ensureTrayAutostartFromService(ctx context.Context) {}

@@ -14,10 +14,6 @@ import (
 
 type ControllerV1 struct{}
 
-func NewV1() v1.IGroupV1 {
-	return &ControllerV1{}
-}
-
 // groupView 把 service 层群组信息转成 api 视图。
 func groupView(info service.GroupInfo) v1.GroupView {
 	return v1.GroupView{

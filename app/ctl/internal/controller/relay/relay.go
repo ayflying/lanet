@@ -13,10 +13,6 @@ import (
 
 type ControllerV1 struct{}
 
-func NewV1() v1.IRelayV1 {
-	return &ControllerV1{}
-}
-
 // Register 中继注册。
 func (c *ControllerV1) Register(ctx context.Context, req *v1.RegisterReq) (res *v1.RegisterRes, err error) {
 	if err = service.RelayDirectory().Register(ctx, service.RelayRegistration{

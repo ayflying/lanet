@@ -214,8 +214,6 @@ func runNode(parent context.Context, serviceMode bool) {
 	}
 
 	// ---- 参数解析优先级：显式命令行 > 环境变量 > 配置文件 > 内置默认 ----
-	flagSet := map[string]bool{}
-	flag.Visit(func(f *flag.Flag) { flagSet[f.Name] = true })
 
 	effName := nc.Name
 	if *name != "" {
@@ -236,6 +234,7 @@ func runNode(parent context.Context, serviceMode bool) {
 	// 平滑落到内置入口；确实不想连任何入口时用 -no-default-seed 关闭。
 	effBootstrap := strings.TrimSpace(firstNonEmpty(*bootstrap, derefStr(nc.Bootstrap)))
 	effNoDefaultSeed := resolveTriBool(*noDefaultSeed, nc.DisableDefaultSeed, false)
+	_, legacySeeds := p2pkit.StripLegacySeedLiterals(effBootstrap)
 	effSeedSpec, effSeedSource := p2pkit.ResolveSeedSpec(effBootstrap, effNoDefaultSeed)
 	// 身份文件路径固定：配置文件同目录 node.key（Windows）/ /data/node.key
 	// （其他平台），不读配置、不暴露到控制台；文件不存在即新用户，SDK 自动
@@ -322,8 +321,12 @@ func runNode(parent context.Context, serviceMode bool) {
 	log.Printf("[node] 防吸血配额：最大连接=%d 中继速率=%dMB/s(禁用=%v) 小时总流量=%dMB 单条电路=%dMB",
 		effRelayLimits.MaxConns, effRelayLimits.RateMBPerSec, effRelayLimits.DisableRelay, effRelayLimits.HourlyMB, effRelayLimits.CircuitMB)
 
-	var legacySeeds []string
-	nc.bootstrapAddrs, legacySeeds = parseBootstrapSeeds(effSeedSpec)
+	nc.bootstrapAddrs = nil
+	for _, a := range strings.Split(effSeedSpec, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			nc.bootstrapAddrs = append(nc.bootstrapAddrs, a)
+		}
+	}
 	if len(legacySeeds) > 0 {
 		log.Printf("[node] 连接种子里的 %s 不是地址，已忽略：留空即可（留空会使用内置入口种子）",
 			strings.Join(legacySeeds, "、"))
@@ -434,7 +437,7 @@ func runNode(parent context.Context, serviceMode bool) {
 	autorunLaunch := isAutorunLaunch()
 	if consoleURL := node.ConsoleURL(); consoleURL != "" && runtime.GOOS == "windows" && !serviceMode {
 		startTray(func() string { return consoleURL }, cancel)
-		if !autorunLaunch && shouldAutoOpenConsole(cfgCreated) && shouldOpenConsole(consoleURL) {
+		if !autorunLaunch && cfgCreated && shouldOpenConsole(consoleURL) {
 			openBrowser(consoleURL)
 		} else {
 			log.Printf("[node] 跳过自动打开控制台页签 (autorun=%v): %s", autorunLaunch, consoleURL)
@@ -918,24 +921,6 @@ func derefStr(p *string) string {
 		return ""
 	}
 	return *p
-}
-
-// parseBootstrapSeeds 把「连接种子」输入解析成引导地址列表。
-//
-// 只认地址：逗号分隔，逐项去空白，空项跳过。历史字面量 none / public 不是地址，
-// 单独收集返回，由调用方决定提示文案——不静默丢弃，也不当成地址塞给 SDK
-// （塞进去只会在 serverless 里被跳过并打一行「引导地址被忽略」）。
-func parseBootstrapSeeds(raw string) (addrs, legacy []string) {
-	for _, a := range strings.Split(raw, ",") {
-		switch a = strings.TrimSpace(a); a {
-		case "":
-		case "none", "public":
-			legacy = append(legacy, a)
-		default:
-			addrs = append(addrs, a)
-		}
-	}
-	return addrs, legacy
 }
 
 // hasFlag 判断命令行是否包含指定 flag（不解析值，仅检测 -flag / --flag 形式）。

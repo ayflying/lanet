@@ -59,16 +59,3 @@ func buildARPReply(request []byte, dst []byte) int {
 	copy(reply[24:28], request[14:18])
 	return arpFrameLen
 }
-
-// isBroadcastMulticast 判断原始帧是否为广播/组播目的（IP 层判断）。
-func isBroadcastMulticast(packet []byte) bool {
-	if len(packet) < 20 {
-		return false
-	}
-	dst := packet[16:20]
-	if dst[0] == 224 || dst[0] == 239 { // 组播
-		return true
-	}
-	// 广播：255.255.255.255 或 子网定向广播（尾字节 255 也常见）
-	return dst[0] == 255 && dst[1] == 255 && dst[2] == 255 && dst[3] == 255
-}

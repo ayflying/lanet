@@ -194,14 +194,14 @@ saved, err := c.SetSeedSettings(ctx, s)   // 保存并立即生效
 
 ```yaml
 environment:
-  LANET_ADVERTISE: "43.136.124.167:4001"
+  LANET_ADVERTISE: "203.0.113.10:4001"
 ```
 
 或写入 lanet.json（控制台「节点配置 → 对外地址」，保存后重启生效，
 输入框默认填系统自动获取的地址、可一键还原）：
 
 ```json
-{ "advertise": "43.136.124.167:4001" }
+{ "advertise": "203.0.113.10:4001" }
 ```
 
 ---
@@ -218,12 +218,10 @@ environment:
 
 ## 8. 验收步骤
 
-```bash
-# 1. 单元 / 集成测试（本机需要先挪开 syso）
-mv app/agent/cmd/pvn-node/rsrc_windows_amd64.syso /tmp/
-go test ./...
+```powershell
+# 1. 单元 / 集成测试（Windows 自动处理 syso 暂移与 Linux vet）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-node-tests.ps1 -LinuxVet -TestArgs "-count=1,./..."
 go run ./app/agent/cmd/pvn-e2e-check      # 期望输出 e2e-ok
-mv /tmp/rsrc_windows_amd64.syso app/agent/cmd/pvn-node/
 
 # 2. 运行时（本机节点）
 curl --noproxy '*' http://127.0.0.1:8900/api/seed-settings   # 看开关与两张表的统计
