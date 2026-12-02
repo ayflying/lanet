@@ -169,7 +169,7 @@ func (d *Discovery) ControlPeers() []peer.AddrInfo { return d.control.snapshot(t
 // callbacks. Hint-driven followups cannot recursively fan out into more probes.
 func (d *Discovery) queueControl(ai peer.AddrInfo) { d.queueControlMode(ai, true) }
 func (d *Discovery) queueControlMode(ai peer.AddrInfo, expand bool) {
-	if d == nil || d.host == nil || d.serviceCtx == nil || d.serviceCtx.Err() != nil || ai.ID == "" || ai.ID == d.host.ID() {
+	if d.host == nil || d.serviceCtx == nil || d.serviceCtx.Err() != nil || ai.ID == "" || ai.ID == d.host.ID() {
 		return
 	}
 	if !d.control.acquire(ai.ID, time.Now()) {
@@ -329,7 +329,7 @@ func (d *Discovery) exchangeControl(ctx context.Context, ai peer.AddrInfo, expan
 // tagGroupControlPeer 给已通过同群挑战验组的控制协作节点打高权重，
 // 连接数接近上限裁剪空闲连接时优先保留本群节点、先踢陌生/全域连接。
 func (d *Discovery) tagGroupControlPeer(id peer.ID) {
-	if d == nil || d.host == nil || id == "" {
+	if d.host == nil || id == "" {
 		return
 	}
 	if cm := d.host.ConnManager(); cm != nil {

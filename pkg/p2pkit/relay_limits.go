@@ -216,9 +216,6 @@ func buildRelayLimiter(cfg RelayLimitsConfig) *rate.Limiter {
 // UpdateLimits 运行期热更新中继速率、禁用开关、小时流量与单流上限。
 // 注：MaxConns 绑定在底层 ResourceManager/ConnManager，需重启节点生效。
 func (g *RelayGuard) UpdateLimits(cfg RelayLimitsConfig) {
-	if g == nil {
-		return
-	}
 	norm := cfg.Normalize()
 	g.mu.Lock()
 	norm.MaxConns = g.cfg.MaxConns // 保持启动期连接数不变，避免快照误导
@@ -229,9 +226,6 @@ func (g *RelayGuard) UpdateLimits(cfg RelayLimitsConfig) {
 
 // CanAcceptRelay 报告当前是否允许新的中继预约或电路（检查禁用开关与小时总流量红线）。
 func (g *RelayGuard) CanAcceptRelay(now time.Time) bool {
-	if g == nil {
-		return true
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.cfg.DisableRelay {
@@ -242,10 +236,6 @@ func (g *RelayGuard) CanAcceptRelay(now time.Time) bool {
 
 // Snapshot 返回当前配额和滑动 1 小时已用中继字节数。
 func (g *RelayGuard) Snapshot() RelayGuardSnapshot {
-	if g == nil {
-		cfg := DefaultRelayLimitsConfig()
-		return RelayGuardSnapshot{Limits: cfg, HourlyLimitByte: int64(cfg.HourlyMB) << 20}
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	used := g.hourlyUsedLocked(g.now())
@@ -272,7 +262,7 @@ func (g *RelayGuard) hourlyUsedLocked(now time.Time) int64 {
 
 // recordBytes 记录中继转发字节数，并返回是否已触发禁用或小时总流量超额。
 func (g *RelayGuard) recordBytes(n int, now time.Time) bool {
-	if g == nil || n <= 0 {
+	if n <= 0 {
 		return false
 	}
 	g.mu.Lock()
@@ -293,7 +283,7 @@ func (g *RelayGuard) recordBytes(n int, now time.Time) bool {
 
 // waitBandwidth 按全机中继速率限流；若已禁用或 context/截止时间超时则返回错误。
 func (g *RelayGuard) waitBandwidth(ctx context.Context, n int) error {
-	if g == nil || n <= 0 {
+	if n <= 0 {
 		return nil
 	}
 	g.mu.Lock()
@@ -322,14 +312,11 @@ func (g *RelayGuard) waitBandwidth(ctx context.Context, n int) error {
 
 // noteConnectTier 在 AllowConnect 放行后登记目标端即将建立的中继流层级。
 func (g *RelayGuard) noteConnectTier(dest peer.ID, tier RelayTier, now time.Time) {
-	if g == nil || dest == "" {
+	if dest == "" {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.pending == nil {
-		g.pending = make(map[peer.ID][]pendingCircuitTier)
-	}
 	// 清理超时未消费的条目，防止 map 累积。
 	for k, list := range g.pending {
 		kept := list[:0]
@@ -357,9 +344,6 @@ func (g *RelayGuard) noteConnectTier(dest peer.ID, tier RelayTier, now time.Time
 
 // consumeConnectTier 取出目标端最早一条未过期层级；未找到时按最严格的全域小额兜底。
 func (g *RelayGuard) consumeConnectTier(dest peer.ID, now time.Time) RelayTier {
-	if g == nil {
-		return RelayTierGroup
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	list := g.pending[dest]

@@ -236,10 +236,6 @@ func (d *Discovery) EnableSeedExchange(opt SeedExchangeOptions) {
 	if opt.Candidates != nil {
 		d.seedCandFn = opt.Candidates
 	}
-	if d.seedGate == nil {
-		// 兜底：未经 initSeedRuntime 构造时也要有限流器，否则入向请求会 panic。
-		d.seedGate = newSeedRateLimiter()
-	}
 	needRegister := !d.seedHandlers
 	d.seedHandlers = true
 	d.seedMu.Unlock()

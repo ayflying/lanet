@@ -12,7 +12,7 @@ const friendConnProtectTag = "lanet-member"
 // protectFriendPeer 为已加好友的节点打上 ConnManager 永久保护标签，
 // 确保总连接数冲高触发裁剪时，优先淘汰陌生/全域空闲连接，绝不挤掉好友。
 func (c *Client) protectFriendPeer(peerID string) {
-	if c == nil || c.node == nil || peerID == "" {
+	if c.node == nil || peerID == "" {
 		return
 	}
 	id, err := peer.Decode(peerID)
@@ -26,7 +26,7 @@ func (c *Client) protectFriendPeer(peerID string) {
 
 // unprotectFriendPeer 在删除或拒绝好友后解除连接保护标签。
 func (c *Client) unprotectFriendPeer(peerID string) {
-	if c == nil || c.node == nil || peerID == "" {
+	if c.node == nil || peerID == "" {
 		return
 	}
 	id, err := peer.Decode(peerID)
@@ -40,7 +40,7 @@ func (c *Client) unprotectFriendPeer(peerID string) {
 
 // protectTrustedPeersFromDB 在节点启动时为地址簿内所有既有好友补齐连接保护。
 func (c *Client) protectTrustedPeersFromDB(ctx context.Context) {
-	if c == nil || c.peers == nil {
+	if c.peers == nil {
 		return
 	}
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -26,17 +26,11 @@ var _ p2pkit.RelayTierACL = (*relayGroupACL)(nil)
 
 // SetGlobalAssist 运行期热切换是否允许全域跨密钥/跨渠道打洞跳板协助。
 func (a *relayGroupACL) SetGlobalAssist(enabled bool) {
-	if a == nil {
-		return
-	}
 	a.globalAssist.Store(enabled)
 }
 
 // GlobalAssist 返回当前是否开启全域打洞协助。
 func (a *relayGroupACL) GlobalAssist() bool {
-	if a == nil {
-		return false
-	}
 	return a.globalAssist.Load()
 }
 

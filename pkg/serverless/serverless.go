@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -479,6 +480,7 @@ func New(ctx context.Context, h host.Host, cfg Config) (*Discovery, error) {
 		memberTTL:    cfg.MemberTTL,
 		pexLast:      make(map[string]time.Time),
 		members:      make(map[string]*Member),
+		vaddrs:       newVirtualIPTable(), // 占用表随构造一次性初始化，早于 selfIP
 		unfriendedAt: make(map[string]time.Time),
 		trigger:      make(chan struct{}, 1),
 	}
@@ -514,12 +516,6 @@ func New(ctx context.Context, h host.Host, cfg Config) (*Discovery, error) {
 		d.protoSeedsGroup = lproto.GroupProtoID(lproto.BaseSeeds, d.groupKey)
 	}
 	d.protoControl = lproto.GroupProtoID("control", d.groupKey)
-	// 占用表初始化必须早于 selfIP：本机地址也要参与冲突裁决。
-	d.mu.Lock()
-	if d.vaddrs == nil {
-		d.vaddrs = newVirtualIPTable()
-	}
-	d.mu.Unlock()
 	d.selfIP = DeriveVirtualIP(d.groupKey, h.ID().String())
 	d.selfIPv6 = DeriveVirtualIPv6(d.groupKey, h.ID().String())
 
@@ -2072,7 +2068,7 @@ func (d *Discovery) Resolve(virtualIP string) (netmapclient.Route, bool) {
 // /p2p-circuit；顺序稳定（同一输入必得同一输出），避免 autorelay 每次
 // 对着不同的随机候选反复重试。
 func (d *Discovery) Candidates(ctx context.Context, number int) ([]peer.AddrInfo, error) {
-	if d == nil || d.host == nil || number <= 0 {
+	if d.host == nil || number <= 0 {
 		return nil, nil
 	}
 	if number > relayCandidatesMax {
@@ -2104,7 +2100,7 @@ func (d *Discovery) providerKey() cid.Cid {
 // 只返回节点 ID，不返回地址：建流时由 libp2p 从路由表/DHT 自行解析地址。
 // 纯本地内存读取，零网络开销。
 func (d *Discovery) DHTRoutingPeers() []string {
-	if d == nil || d.host == nil {
+	if d.host == nil {
 		return nil
 	}
 	priv := d.dhtPrivate.Load()
@@ -2136,7 +2132,11 @@ func (d *Discovery) emit(m Member) {
 	d.cbMu.RUnlock()
 	for _, cb := range cbs {
 		func() {
-			defer func() { recover() }()
+			defer func() {
+				if r := recover(); r != nil {
+					d.logf("OnDiscovered 回调发生 panic: %v\n%s", r, debug.Stack())
+				}
+			}()
 			cb(cloneMember(m))
 		}()
 	}

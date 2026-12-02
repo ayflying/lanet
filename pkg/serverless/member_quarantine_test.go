@@ -35,7 +35,7 @@ func TestRelayCapabilityAndStableOrder(t *testing.T) {
 func TestReapedMemberStalePEXDoesNotPublish(t *testing.T) {
 	h := testHost(t, false)
 	id := mustPeerID(t, testPeerA)
-	d := &Discovery{host: h, memberTTL: time.Minute, members: map[string]*Member{testPeerA: {PeerID: testPeerA, LastSeen: time.Now().Add(-time.Hour)}}}
+	d := &Discovery{host: h, memberTTL: time.Minute, members: map[string]*Member{testPeerA: {PeerID: testPeerA, LastSeen: time.Now().Add(-time.Hour)}}, vaddrs: newVirtualIPTable()}
 	var emits atomic.Int32
 	d.OnDiscovered(func(Member) { emits.Add(1) })
 	d.reapExpired()
@@ -132,7 +132,7 @@ func TestMemberQuarantineBoundedFailClosed(t *testing.T) {
 
 // 隔离解除不能绕过审批或删除好友保护。
 func TestQuarantineDoesNotBypassApproval(t *testing.T) {
-	d := &Discovery{members: make(map[string]*Member), groupKey: make([]byte, 32)}
+	d := &Discovery{members: make(map[string]*Member), groupKey: make([]byte, 32), vaddrs: newVirtualIPTable()}
 	d.expiredMembers.remember(testPeerA)
 	d.cfg.IsTrusted = func(string) bool { return false }
 	if d.verifiedMemberLocked(testPeerA, "revalidated") != nil {

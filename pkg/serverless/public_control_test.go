@@ -20,7 +20,7 @@ func publicControlDiscovery(t *testing.T, h host.Host, key string) *Discovery {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Discovery{
 		host: h, groupKey: GroupKey("", key), serviceCtx: ctx, serviceCancel: cancel,
-		memberTTL: time.Minute, members: make(map[string]*Member),
+		memberTTL: time.Minute, members: make(map[string]*Member), vaddrs: newVirtualIPTable(),
 		cfg: Config{IsTrusted: func(string) bool { return false }},
 	}
 	d.protoControl = lproto.GroupProtoID("control", d.groupKey)

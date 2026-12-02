@@ -194,7 +194,9 @@ func containerSupervisorLoop(dir, image, imageVersion string, args []string, sig
 				failed = make(map[string]containerSupervisorFailure)
 			}
 			failed[source.Manifest.SHA256] = containerSupervisorFailure{"confirmed release repeatedly crashed", time.Now().UTC()}
-			_ = containerSupervisorWriteJSON(filepath.Join(dir, "failed.json"), failed)
+			if err := containerSupervisorWriteJSON(filepath.Join(dir, "failed.json"), failed); err != nil {
+				log.Printf("[container] cannot persist quarantined release: %v", err)
+			}
 			var previous selfupdate.Manifest
 			fallback = imageSource
 			if containerSupervisorReadJSON(filepath.Join(dir, "last-good.json"), &previous) == nil && failed[previous.SHA256].Reason == "" && versionLess(imageVersion, previous.Version) {
@@ -203,9 +205,13 @@ func containerSupervisorLoop(dir, image, imageVersion string, args []string, sig
 				}
 			}
 			if fallback.Manifest != nil {
-				_ = containerSupervisorWriteJSON(filepath.Join(dir, "active.json"), fallback.Manifest)
+				if err := containerSupervisorWriteJSON(filepath.Join(dir, "active.json"), fallback.Manifest); err != nil {
+					log.Printf("[container] cannot persist rollback active release: %v", err)
+				}
 			} else {
-				_ = os.Remove(filepath.Join(dir, "active.json"))
+				if err := os.Remove(filepath.Join(dir, "active.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+					log.Printf("[container] cannot clear active release: %v", err)
+				}
 			}
 			failures = 0
 		}

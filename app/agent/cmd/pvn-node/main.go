@@ -1227,7 +1227,6 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 				// system_addrs 系统自动枚举的分享地址（IP:端口），供输入框默认
 				// 填充与「恢复默认」；runtime.advertise 当前进程实际生效值。
 				"advertise":          nc.Advertise,
-				"no_public_dht":      true, // 兼容旧前端字段，恒 true（v0.5.16 起默认关闭公共 DHT）
 				"enable_public_dht":  nc.EnablePublicDHT,
 				"public_dht_minutes": publicDHTMinutesOr(nc.PublicDHTMinutes),
 				"probe_seconds":      nc.ProbeSec,
@@ -1353,7 +1352,7 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 			if req.ProbeSec < 0 {
 				req.ProbeSec = 20
 			}
-			// 公共 DHT 时长：≤0 视为页面未提供（旧版控制台），保留原值/默认 10。
+			// 公共 DHT 时长：≤0 视为请求未携带该字段，保留原值或默认 10 分钟。
 			if req.PublicDHTMinutes <= 0 {
 				prev := read()
 				req.PublicDHTMinutes = publicDHTMinutesOr(prev.PublicDHTMinutes)
@@ -1385,19 +1384,19 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 			} else {
 				req.Bootstrap = strPtr(spec)
 			}
-			// 内置入口开关：页面未提供（旧版控制台）时保留原值。显式 true 表示
+			// 内置入口开关：请求未携带该字段时保留原值。显式 true 表示
 			// 「留空就真的不连任何入口」，因此它和「清空连接种子」是两件事：
 			// 清空 = 用内置入口，清空 + 勾选 = 只走私有 DHT + mDNS。
 			if req.DisableDefaultSeed == nil {
 				req.DisableDefaultSeed = prev.DisableDefaultSeed
 			}
 			if req.Tun == nil {
-				req.Tun = prev.Tun // 页面未提供（旧版控制台）时保留原值
+				req.Tun = prev.Tun // 请求未携带该字段时保留原值
 			}
 			if req.TunCompression == nil {
 				req.TunCompression = prev.TunCompression
 			}
-			// 连接审批：页面未提供（旧版控制台）时保留原值。
+			// 连接审批：请求未携带该字段时保留原值。
 			if req.RequireApproval == nil {
 				req.RequireApproval = prev.RequireApproval
 			}

@@ -226,9 +226,6 @@ func decideVirtualIPsWithBlocked(groupKey []byte, peerIDs []string, blocked map[
 // 跑偏；全量重建每轮都从成员表出发，天然自愈。单次成本 O(n log n)、n 为
 // 成员数，在成员表临界区里可接受（成员表本身也是 O(n) 的快照操作）。
 func (t *virtualIPTable) syncLocked(groupKey []byte, ids []string) (updated, added []string) {
-	if t == nil {
-		return nil, nil
-	}
 	desired := decideVirtualIPs(groupKey, ids)
 
 	// 1. 释放已离开成员表的 PeerID（reapExpired / Forget / 握手失败的成员
@@ -289,12 +286,6 @@ func (t *virtualIPTable) syncLocked(groupKey []byte, ids []string) (updated, add
 // 成员表是唯一事实来源，占用表只是它的索引：两者在这里一次写完，外部永远
 // 看不到「占用表已改、成员表未改」的中间态。
 func (d *Discovery) claimVirtualIPsLocked() []string {
-	if d == nil {
-		return nil
-	}
-	if d.vaddrs == nil {
-		d.vaddrs = newVirtualIPTable()
-	}
 	ids := make([]string, 0, len(d.members))
 	for id := range d.members {
 		ids = append(ids, id)
@@ -316,19 +307,13 @@ func (d *Discovery) claimVirtualIPsLocked() []string {
 // 每个删除点自解释：「这里释放了地址」。调用方须已持 d.mu 写锁，
 // 且已先从 d.members 里删掉成员。
 func (d *Discovery) releaseVirtualIPsLocked() {
-	if d == nil {
-		return
-	}
 	d.claimVirtualIPsLocked()
 }
 
-// virtualIPOfPeerLocked 读该 PeerID 当前裁决后的虚拟 IP（占用表无记录时
-// 回退纯函数，保证未走同步的测试构造也能拿到合理初值）。
+// virtualIPOfPeerLocked 读该 PeerID 当前裁决后的虚拟 IP（尚未入表时回退纯函数初值）。
 func (d *Discovery) virtualIPOfPeerLocked(peerID string) string {
-	if d.vaddrs != nil {
-		if ip := d.vaddrs.peerIPs[peerID]; ip != "" {
-			return ip
-		}
+	if ip := d.vaddrs.peerIPs[peerID]; ip != "" {
+		return ip
 	}
 	return DeriveVirtualIP(d.groupKey, peerID)
 }
@@ -341,9 +326,6 @@ func (d *Discovery) virtualIPOfPeerLocked(peerID string) string {
 // 同一临界区的后续同步可能再调整一次（例如新成员恰好抢在某成员之前入表）。
 // 调用方必须在持有 d.mu 时调用。
 func (d *Discovery) alignedVirtualIP(peerID string) string {
-	if d == nil {
-		return ""
-	}
 	return d.virtualIPOfPeerLocked(peerID)
 }
 
@@ -375,7 +357,7 @@ func (t *virtualIPTable) dropLocked(peerID string) {
 
 // occupiedLocked 该地址是否已被本群某个 PeerID 占用。
 func (t *virtualIPTable) occupiedLocked(ip string) bool {
-	return t != nil && len(t.ipOwners[ip]) > 0
+	return len(t.ipOwners[ip]) > 0
 }
 
 // ---- 只读状态（供控制台展示） ----
@@ -402,9 +384,6 @@ type VirtualIPConflict struct {
 // VirtualIPConflicts 返回本机成员表内的虚拟 IP 冲突裁决列表（只读快照）。
 // 无冲突时返回空切片（非 nil）。按冲突地址排序，内容稳定、可直接断言。
 func (d *Discovery) VirtualIPConflicts() []VirtualIPConflict {
-	if d == nil {
-		return []VirtualIPConflict{}
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.virtualIPConflictsLocked()
@@ -417,9 +396,6 @@ func (d *Discovery) VirtualIPConflicts() []VirtualIPConflict {
 // 里记录才有效——冲突的另一半离开后记录自动失效，不会留下幽灵条目。
 func (d *Discovery) virtualIPConflictsLocked() []VirtualIPConflict {
 	out := make([]VirtualIPConflict, 0)
-	if d.vaddrs == nil {
-		return out
-	}
 	ips := make([]string, 0, len(d.vaddrs.conflicts))
 	for ip := range d.vaddrs.conflicts {
 		ips = append(ips, ip)
@@ -471,28 +447,16 @@ func (d *Discovery) virtualIPConflictsLocked() []VirtualIPConflict {
 
 // VirtualIPConflictCount 冲突条数（已消解 + 未消解，按冲突地址计）。
 func (d *Discovery) VirtualIPConflictCount() int {
-	if d == nil {
-		return 0
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.vaddrs == nil {
-		return 0
-	}
 	return len(d.vaddrs.conflicts)
 }
 
 // VirtualIPConflictUnresolvedCount 盐耗尽、尚未消解的成员数。
 // 正常网络里恒为 0；非 0 说明该群的 10.7/16 空间在据此视角下已近耗尽。
 func (d *Discovery) VirtualIPConflictUnresolvedCount() int {
-	if d == nil {
-		return 0
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.vaddrs == nil {
-		return 0
-	}
 	return d.vaddrs.unresolved
 }
 
@@ -502,7 +466,7 @@ func (d *Discovery) VirtualIPConflictUnresolvedCount() int {
 // 「谁和谁撞了、裁决后谁的 IP 变成了什么」。短串用 shortID 截断，
 // 避免日志被完整 base58 ID 撑爆。
 func (d *Discovery) logVirtualIPConflicts(updated []string) {
-	if d == nil || d.cfg.Quiet || len(updated) == 0 {
+	if d.cfg.Quiet || len(updated) == 0 {
 		return
 	}
 	d.mu.RLock()

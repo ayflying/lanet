@@ -86,11 +86,21 @@ func nrptRuleViaRegistry(dnsServer string) error {
 		return fmt.Errorf("创建规则键失败: %w", err)
 	}
 	defer sub.Close()
-	_ = sub.SetDWordValue("Version", 2)
-	_ = sub.SetStringsValue("DnsServers", []string{dnsServer})
-	_ = sub.SetStringsValue("Namespace", []string{nrptNamespace})
-	_ = sub.SetDWordValue("ConfigFlags", 0x00000001) // 名字空间启用
-	_ = sub.SetStringValue("DisplayName", "lanet virtual domain")
+	if err := sub.SetDWordValue("Version", 2); err != nil {
+		return fmt.Errorf("写入 NRPT Version 失败: %w", err)
+	}
+	if err := sub.SetStringsValue("DnsServers", []string{dnsServer}); err != nil {
+		return fmt.Errorf("写入 NRPT DnsServers 失败: %w", err)
+	}
+	if err := sub.SetStringsValue("Namespace", []string{nrptNamespace}); err != nil {
+		return fmt.Errorf("写入 NRPT Namespace 失败: %w", err)
+	}
+	if err := sub.SetDWordValue("ConfigFlags", 0x00000001); err != nil { // 名字空间启用
+		return fmt.Errorf("写入 NRPT ConfigFlags 失败: %w", err)
+	}
+	if err := sub.SetStringValue("DisplayName", "lanet virtual domain"); err != nil {
+		return fmt.Errorf("写入 NRPT DisplayName 失败: %w", err)
+	}
 	return nil
 }
 

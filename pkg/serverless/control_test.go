@@ -20,7 +20,7 @@ import (
 func controlTestDiscovery(t *testing.T, h host.Host, key string, cfg Config) *Discovery {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Discovery{host: h, cfg: cfg, groupKey: GroupKey("", key), serviceCtx: ctx, serviceCancel: cancel, members: make(map[string]*Member), unfriendedAt: make(map[string]time.Time)}
+	d := &Discovery{host: h, cfg: cfg, groupKey: GroupKey("", key), serviceCtx: ctx, serviceCancel: cancel, members: make(map[string]*Member), vaddrs: newVirtualIPTable(), unfriendedAt: make(map[string]time.Time)}
 	d.pexLast = make(map[string]time.Time)
 	d.protoControl = lproto.GroupProtoID("control", d.groupKey)
 	d.protoInfo = lproto.GroupProtoID(lproto.BaseInfo, d.groupKey)

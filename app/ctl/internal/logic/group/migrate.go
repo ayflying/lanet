@@ -253,10 +253,12 @@ func RepairDatabase(ctx context.Context, dbPath string) (*RepairResult, error) {
 	//    此时直接文件级拷贝 db+wal+shm 三件套保底）。
 	src, err := openStoreRaw(dbPath)
 	if err != nil {
-		// 库完全打不开（文件损坏/不是数据库）：文件级拷贝保底后删掉重建。
-		_ = copyFile(dbPath, backupPath)
-		_ = copyFile(dbPath+"-wal", backupPath+"-wal")
-		_ = copyFile(dbPath+"-shm", backupPath+"-shm")
+		// 库完全打不开（文件损坏/不是数据库）：文件级拷贝保底，备份失败则中止删库，避免丢失现场。
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if err := copyFile(dbPath+suffix, backupPath+suffix); err != nil {
+				return result, fmt.Errorf("backup corrupted db%s before rebuild: %w", suffix, err)
+			}
+		}
 		result.Rebuilt = true
 		if err := rebuildFromNothing(ctx, dbPath, result); err != nil {
 			return result, err
@@ -425,7 +427,9 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = out.ReadFrom(in)
-	return err
+	if _, err := out.ReadFrom(in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }

@@ -105,7 +105,7 @@ func (s *Service) PeerRoute(virtualIP string) (peer.ID, []string, bool) {
 // LocalPeerID 返回本机 PeerID。Router 用它作为出向流的发起方标识，与对端
 // 做对称仲裁时双方算出的赢家必然一致（见 tundevice.Router.installFlow）。
 func (s *Service) LocalPeerID() peer.ID {
-	if s == nil || s.self == nil {
+	if s.self == nil {
 		return ""
 	}
 	return s.self.ID()

@@ -512,13 +512,6 @@ func TestDiscoveryVirtualIPConcurrentReadWrite(t *testing.T) {
 // TestVirtualIPConflictsEmptyWhenNoConflict 无冲突场景：只读接口返回空切片
 // （非 nil），且计数为零——控制台可以直接 range 而不用判 nil。
 func TestVirtualIPConflictsEmptyWhenNoConflict(t *testing.T) {
-	var nilD *Discovery
-	if got := nilD.VirtualIPConflicts(); got == nil || len(got) != 0 {
-		t.Fatalf("nil Discovery 应返回空切片，实际 %#v", got)
-	}
-	if nilD.VirtualIPConflictCount() != 0 || nilD.VirtualIPConflictUnresolvedCount() != 0 {
-		t.Fatal("nil Discovery 计数应为 0")
-	}
 	d := &Discovery{
 		groupKey: GroupKey("", "vaddr-empty"),
 		cfg:      Config{Quiet: true},
@@ -528,6 +521,9 @@ func TestVirtualIPConflictsEmptyWhenNoConflict(t *testing.T) {
 	}
 	if got := d.VirtualIPConflicts(); got == nil || len(got) != 0 {
 		t.Fatalf("无冲突时应返回空切片，实际 %#v", got)
+	}
+	if d.VirtualIPConflictCount() != 0 || d.VirtualIPConflictUnresolvedCount() != 0 {
+		t.Fatal("无冲突时计数应为 0")
 	}
 }
 

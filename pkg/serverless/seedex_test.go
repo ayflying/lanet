@@ -234,6 +234,7 @@ func TestSeedScopeEnabled(t *testing.T) {
 
 	// 只开群内：全域必须仍为关。
 	d2 := &Discovery{}
+	d2.initSeedRuntime(Config{})
 	d2.EnableSeedExchange(SeedExchangeOptions{GroupEnabled: true})
 	if !d2.seedScopeEnabled(SeedScopeGroup) || d2.seedScopeEnabled(SeedScopeGlobal) {
 		t.Error("只开群内时全域应仍为关")
@@ -241,6 +242,7 @@ func TestSeedScopeEnabled(t *testing.T) {
 
 	// 只开全域：群内必须仍为关。
 	d3 := &Discovery{}
+	d3.initSeedRuntime(Config{})
 	d3.EnableSeedExchange(SeedExchangeOptions{GlobalEnabled: true})
 	if d3.seedScopeEnabled(SeedScopeGroup) || !d3.seedScopeEnabled(SeedScopeGlobal) {
 		t.Error("只开全域时群内应仍为关")
@@ -360,6 +362,7 @@ func TestMergeIncomingSeedsScopeIsolation(t *testing.T) {
 	var merged []SeedRecord
 	var mergeScope string
 	d := &Discovery{cfg: Config{Quiet: true}}
+	d.initSeedRuntime(d.cfg)
 	d.EnableSeedExchange(SeedExchangeOptions{
 		Merge: func(scope, from string, records []SeedRecord) {
 			merged = append(merged, records...)
@@ -393,6 +396,7 @@ func TestMergeIncomingSeedsScopeIsolation(t *testing.T) {
 func TestMergeIncomingSeedsValidation(t *testing.T) {
 	var got []SeedRecord
 	d := &Discovery{cfg: Config{Quiet: true}}
+	d.initSeedRuntime(d.cfg)
 	d.EnableSeedExchange(SeedExchangeOptions{
 		Merge: func(scope, from string, records []SeedRecord) {
 			got = append(got, records...)

@@ -110,7 +110,7 @@ func TestLegacyOutboundFallbackNewToOld(t *testing.T) {
 		t.Fatalf("start A: %v", err)
 	}
 	// B：不启动派生 Discovery，仅注册历史固定协议（完全等同 0.5.32 老节点）。
-	fakeOld := &Discovery{host: hb, cfg: Config{NetworkKey: "grp-mix", Name: "node-b"}, groupKey: GroupKey("", "grp-mix"), members: make(map[string]*Member)}
+	fakeOld := &Discovery{host: hb, cfg: Config{NetworkKey: "grp-mix", Name: "node-b"}, groupKey: GroupKey("", "grp-mix"), members: make(map[string]*Member), vaddrs: newVirtualIPTable()}
 	hb.SetStreamHandler(ProtocolInfo, fakeOld.handleInfo)
 	if err = ha.Connect(ctx, peer.AddrInfo{ID: hb.ID(), Addrs: hb.Addrs()}); err != nil {
 		t.Fatalf("connect: %v", err)

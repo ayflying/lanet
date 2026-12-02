@@ -1071,7 +1071,7 @@ func (c *Client) LastPathUsed(peerID string) string { return c.tunnelSvc.LastPat
 
 // UpdateRelayLimits 运行期热更新中继总带宽与每小时流量上限（MaxConns 需重启生效）。
 func (c *Client) UpdateRelayLimits(cfg p2pkit.RelayLimitsConfig) {
-	if c == nil || c.relayGuard == nil {
+	if c.relayGuard == nil {
 		return
 	}
 	c.relayGuard.UpdateLimits(cfg)
@@ -1079,8 +1079,9 @@ func (c *Client) UpdateRelayLimits(cfg p2pkit.RelayLimitsConfig) {
 
 // RelayGuardSnapshot 返回当前中继防吸血配额与过去一小时已用中继字节数。
 func (c *Client) RelayGuardSnapshot() p2pkit.RelayGuardSnapshot {
-	if c == nil || c.relayGuard == nil {
-		return p2pkit.RelayGuardSnapshot{Limits: c.cfg.RelayLimits.Normalize()}
+	if c.relayGuard == nil {
+		cfg := c.cfg.RelayLimits.Normalize()
+		return p2pkit.RelayGuardSnapshot{Limits: cfg, HourlyLimitByte: int64(cfg.HourlyMB) << 20}
 	}
 	return c.relayGuard.Snapshot()
 }

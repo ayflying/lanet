@@ -559,7 +559,9 @@ function createPoll(run, enabled) {
       return pending;
     }
     controller = new AbortController();
-    pending = Promise.resolve().then(() => run(controller.signal)).catch(() => {}).finally(() => {
+    pending = Promise.resolve().then(() => run(controller.signal)).catch(e => {
+      if (!e || e.name !== 'AbortError') console.warn('控制台轮询失败:', e);
+    }).finally(() => {
       pending = null; controller = null;
       if (enabled()) timer = setTimeout(refresh, 10000);
     });
@@ -597,8 +599,7 @@ async function fetchState(signal) {
   $('members').innerHTML = '';
   renderMembers();
   $('fwMode').value = S.mode;
-  // 防御旧版后端/异常响应返回 null：任何列表字段缺失都兜底为空数组，
-  // 保证 loadState 不中断（一处抛错会让后面的 renderConnect 全部失效）。
+  // 列表字段缺省归一化为空数组（Go nil 切片 JSON 序列化为 null）。
   S.rules = S.rules || []; S.forwards = S.forwards || [];
   S.members = S.members || []; S.pending = S.pending || [];
   $('bRules').textContent = S.rules.length;
@@ -1089,12 +1090,25 @@ async function togglePublicDHT() {
       flash('cfgMsg', '公共 DHT 切换失败' + (res.error ? '：' + res.error : ''), false);
       return;
     }
-    // ② 持久化配置意图（下次启动据此自动开启；宿主未注册节点配置接口时忽略）
-    fetch('/api/node-config', { method: 'PUT',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ partial_public_dht: on, enable_public_dht: on, public_dht_minutes: mins })
-    }).catch(() => {});
-    flash('cfgMsg', on ? '已开启公共 DHT 临时引导（连上同群成员或超时后自动退出）' : '已关闭公共 DHT', true);
+    // ② 持久化配置意图（下次启动据此自动开启；纯 SDK 控制台未注册节点配置接口返回 404 时忽略）
+    let persistWarn = '';
+    try {
+      const cr = await fetch('/api/node-config', { method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ partial_public_dht: on, enable_public_dht: on, public_dht_minutes: mins })
+      });
+      if (!cr.ok && cr.status !== 404) {
+        const cres = await cr.json().catch(() => ({}));
+        persistWarn = '（运行时已切换，但配置持久化失败' + (cres.error ? '：' + cres.error : `：HTTP ${cr.status}`) + '）';
+      }
+    } catch (e) {
+      persistWarn = '（运行时已切换，但写入配置失败：' + (e && e.message ? e.message : e) + '）';
+    }
+    if (persistWarn) {
+      flash('cfgMsg', (on ? '已开启公共 DHT 临时引导' : '已关闭公共 DHT') + persistWarn, false);
+    } else {
+      flash('cfgMsg', on ? '已开启公共 DHT 临时引导（连上同群成员或超时后自动退出）' : '已关闭公共 DHT', true);
+    }
   } finally {
     loadState();
   }
@@ -1738,7 +1752,7 @@ function pollAndReload() {
     n++;
     fetch('/api/state', { cache: 'no-store' })
       .then(r => { if (r.ok) { clearInterval(t); location.reload(); } })
-      .catch(() => {});
+      .catch(() => { /* 节点重启期间连接被拒属正常现象，继续轮询 */ });
     if (n > 90) { clearInterval(t); location.reload(); }
   }, 2000);
 }
@@ -1774,7 +1788,10 @@ async function fetchSeedSettings(signal) {
     seedOverview = d.scopes || [];
     $('bEntries').textContent = String(seedOverview.reduce((a, o) => a + (o.total || 0), 0));
     await loadSeeds(signal);
-  } catch (e) { /* 控制台暂不可用时静默，不打断其它页 */ }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    console.warn('加载公网入口配置失败:', e);
+  }
 }
 async function saveSeedSettings() {
   const body = {
@@ -1800,7 +1817,10 @@ async function loadSeeds(signal) {
     const d = await r.json();
     seedScope = $('sScope').value;
     renderSeeds(d.seeds || []);
-  } catch (e) { /* 静默 */ }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    console.warn('加载公网入口列表失败:', e);
+  }
 }
 function renderSeeds(list) {
   const ov = seedOverview.find(o => o.scope === seedScope) || { limit: 0, verified: 0, public_reachable: 0, enabled: false };
