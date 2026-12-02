@@ -26,7 +26,6 @@ on:
       - "sdk/go/lanet/console/**"
       - "go.mod"
       - "go.sum"
-      - "build/**"
       - "packaging/**"
       - "VERSION"
       - ".github/workflows/release.yml"
@@ -35,10 +34,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   WIN_TUN_VERSION: "0.14.1"
+  WIN_TUN_SHA256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
 
 jobs:
   stability:
@@ -114,13 +114,13 @@ jobs:
           cp "dist/manifest-${{ matrix.goos }}-${{ matrix.goarch }}.json" \
              "dist/lanet-${{ matrix.goos }}-${{ matrix.goarch }}/manifest.json"
 
-      - name: Attach wintun.dll and README (windows)
+      - name: Attach wintun.dll (windows)
         if: matrix.goos == 'windows'
         shell: bash
         run: |
           curl -fsSL -o wintun.zip "https://www.wintun.net/builds/wintun-${WIN_TUN_VERSION}.zip"
+          echo "${WIN_TUN_SHA256}  wintun.zip" | sha256sum -c -
           unzip -j wintun.zip "wintun/bin/amd64/wintun.dll" -d "dist/lanet-windows-amd64/"
-          cp packaging/agent-windows-README.txt "dist/lanet-windows-amd64/README.txt"
 
       - name: Pack archive
         shell: bash
@@ -161,8 +161,18 @@ jobs:
   # 容易误解，所以把 android 这块集中放在 build 的步骤清单之后。
   # 万一以后改名字，先跑 actionlint —— 它会报出悬空的 needs 引用。
   # -------------------------------------------------------------------------------
+  # 容器镜像推送：复用同一份 stability 结果，不再在 docker.yml 重复跑双平台回归。
+  docker:
+    needs: stability
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    secrets: inherit
+
   android:
     uses: ./.github/workflows/android.yml
+    secrets: inherit
     # 刻意不加 needs: stability —— 理由见 android.yml 里 build job 的注释：
     # Android 构建与业务正确性无关，让它挡在发行前面只会放大与代码无关的偶发
     # 失败面（SDK 下载抖动、NDK 许可变更）。正确性由上方的 build（已 needs:
@@ -171,6 +181,8 @@ jobs:
   release:
     name: Attach to GitHub Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     # 必须同时等 build 与 android：APK 要和三个平台的压缩包出现在**同一个**
     # Release 里，而 sha256sums.txt 是 release job 现场合并出来的。
     # 只有都到齐，sha256sums.txt 才是一次性写全的（软链到 Release 后用户可以
@@ -220,20 +232,11 @@ jobs:
           pattern: lanet-bin-*
           merge-multiple: true
 
-      # APK 走单独的 artifact，按名字精确下载到 dist（与三个平台压缩包同目录）。
-      # 用精确名字而不是 pattern 匹配的原因见上一条注释：pattern 同时匹配到时会重复下载。
-      - name: Download Android APK
+      # APK 与其 .sha256 已合并为单个 lanet-apk artifact，按精确名字一次下载到 dist/。
+      - name: Download Android APK and checksum
         uses: actions/download-artifact@v4
         with:
           name: lanet-apk
-          path: dist
-
-      # APK 的 .sha256 走另一个 artifact（lanet-apk-sha256）：它被单独下载到 dist/，
-      # 与三个平台的 .sha256 一起拼进 sha256sums.txt。
-      - name: Download Android APK checksum
-        uses: actions/download-artifact@v4
-        with:
-          name: lanet-apk-sha256
           path: dist
 
       - name: Merge checksums

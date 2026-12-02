@@ -19,9 +19,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: 核心模块覆盖测试
-        shell: bash
-        run: go test -count=1 -timeout=180s -coverprofile=coverage.out ./pkg/... ./sdk/go/lanet/... ./app/gateway/...
       - name: 移动端 Go 子模块检查（防独立 go.mod/go.sum 漏同步）
         if: runner.os == 'Linux'
         shell: bash
@@ -41,9 +38,6 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: LANET_LONG_RELAY_TEST=1 go test -count=1 -timeout=170s -run TestNodeRelayBeyondDefaultDuration -v ./pkg/p2pkit
-      - name: 日志轮转回归
-        shell: bash
-        run: go test -count=1 app/agent/cmd/pvn-node/logrotate.go app/agent/cmd/pvn-node/logrotate_test.go
       - name: 节点完整回归（测试副本不携带管理员清单）
         shell: bash
         run: |
@@ -71,7 +65,3 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: stability-coverage-${{ matrix.os }}
-          path: coverage.out

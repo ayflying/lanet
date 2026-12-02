@@ -116,7 +116,7 @@ services:
     #   - "4001:4001/udp"  # QUIC / 打洞
     volumes:
       # 命名卷：node.key / lanet.json / state.json / lanet.db / lanet.log 全部落在这里，
-      # 首次挂载自动继承镜像内 /data 属主，重建容器身份与虚拟 IP 不变。
+      # 持久化节点状态，重建容器身份与虚拟 IP 不变。
       # /data/runtime 保存验签后的自动升级程序；旧镜像重建仍使用已确认新版。
       - lanet-node-data:/data
     # ---- TUN 虚拟网卡（默认启用，与上方 LANET_TUN: "true" 配套）----

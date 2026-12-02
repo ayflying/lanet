@@ -54,7 +54,8 @@ Lanet 是无中心服务器的 P2P 虚拟局域网。相同网络密钥的设备
   -console            控制台地址，传 - 关闭
   -console-password   控制台密码
   -fw                 deny-all / allow-list / allow-all
-  -tun                true / false（默认 true）
+  -tun                true / false（默认 true；TUN 智能压缩默认开启）
+  -probe              成员链路探测间隔，如 5s / 20s（默认 5s）
   -max-conns          最大 P2P 总连接数（默认 256，范围 32~1024）
   -relay-rate-mb      中继总带宽上限 MB/s（默认 2，0 = 禁止帮他人中继）
   -relay-hourly-mb    滑动 1 小时中继总流量上限 MB（默认 1024）
@@ -62,7 +63,7 @@ Lanet 是无中心服务器的 P2P 虚拟局域网。相同网络密钥的设备
 
 【更新】
   官方裸机程序会从同网络、同平台成员获取 Ed25519 签名的新版本清单，验签并
-  校验 SHA-256 后自动暂存并在重启时原子切换。容器和 dev 构建自动禁用，容器请
-  通过镜像编排升级。
+  校验 SHA-256 后自动暂存并在重启时原子切换；官方容器镜像由内置常驻监督器
+  执行签名自更新与崩溃自动回滚（不依赖 docker.sock）。dev 构建自动禁用。
 
 完整文档：https://github.com/ayflying/lanet

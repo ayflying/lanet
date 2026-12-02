@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Lanet 公网节点运维验收工具（仅 tools/ 目录，不提交、不升 VERSION、不写记忆）。
+"""Lanet 公网节点 Portainer 运维与离线回归辅助工具。
 
 子命令：
   status            查询 lanet/node 容器运行状态与镜像
@@ -239,30 +239,42 @@ class Portainer:
             uploaded.append(test.name)
         return {'uploaded': uploaded, 'remote_dir': remote_dir}
 
-    def _upload_file(self, cid, local_path, remote_dir):
+    def _upload_file(self, cid, local_path, remote_dir, archive_root=None, entry_prefix='', exec_via_cid=False):
+        if any(ch not in ALLOWED_FN for ch in local_path.name):
+            raise PortainerError('非法测试文件名: ' + local_path.name)
         compressed = gzip.compress(local_path.read_bytes(), compresslevel=1)
+        upload_root = archive_root or remote_dir
         with io.BytesIO(compressed) as stream:
             part = 0
             while chunk := stream.read(1024 * 1024):
                 archive = io.BytesIO()
                 with tarfile.open(fileobj=archive, mode='w:gz') as tar:
-                    info = tarfile.TarInfo(f'{local_path.name}.part{part:04d}')
+                    info = tarfile.TarInfo(f'{entry_prefix}{local_path.name}.part{part:04d}')
                     info.size = len(chunk)
                     info.mode = 0o600
                     tar.addfile(info, io.BytesIO(chunk))
                 data = archive.getvalue()
                 for attempt in range(3):
                     try:
-                        self.request('PUT', f'/containers/{cid}/archive?path={remote_dir}', data, raw=True)
+                        self.request('PUT', f'/containers/{cid}/archive?path={upload_root}', data, raw=True)
                         break
                     except PortainerError as exc:
                         if attempt == 2 or 'HTTP 5' not in str(exc):
                             raise
                 part += 1
-        # 合并分片（文件名已校验，remote_dir 由运维指定）。
+        # 合并分片（文件名已前置校验）。
         command = (f'mkdir -p {remote_dir} && '
                    f'cat {remote_dir}/{local_path.name}.part* | gzip -d > {remote_dir}/{local_path.name} '
                    f'&& chmod 755 {remote_dir}/{local_path.name}')
+        if exec_via_cid:
+            eid = self.request('POST', '/containers/' + cid + '/exec',
+                               {'AttachStdout': True, 'AttachStderr': True, 'Tty': True,
+                                'Cmd': ['/bin/sh', '-c', command]})['Id']
+            self.request('POST', '/exec/' + eid + '/start', {'Detach': False, 'Tty': True}, raw=True)
+            state = self.request('GET', '/exec/' + eid + '/json')
+            if state['Running'] or state['ExitCode'] != 0:
+                raise PortainerError('测试文件分片合并失败')
+            return
         result = self.exec_command(command)
         if result['exit_code'] != 0:
             raise PortainerError('测试文件分片合并失败: ' + result['output'])
@@ -333,35 +345,8 @@ class Portainer:
             self.request('POST', '/containers/' + cid + '/restart?t=1')
             for test in tests:
                 print(f'分片上传 {test.name}', flush=True)
-                compressed = gzip.compress(test.read_bytes(), compresslevel=1)
-                with io.BytesIO(compressed) as stream:
-                    part = 0
-                    while chunk := stream.read(1024 * 1024):
-                        archive = io.BytesIO()
-                        with tarfile.open(fileobj=archive, mode='w:gz') as tar:
-                            info = tarfile.TarInfo(f'lanet-tests/{test.name}.part{part:04d}')
-                            info.size = len(chunk)
-                            info.mode = 0o600
-                            tar.addfile(info, io.BytesIO(chunk))
-                        for attempt in range(3):
-                            try:
-                                self.request('PUT', '/containers/' + cid + '/archive?path=/tmp', archive.getvalue())
-                                break
-                            except PortainerError as exc:
-                                if attempt == 2 or 'HTTP 5' not in str(exc):
-                                    raise
-                        part += 1
-                if any(ch not in ALLOWED_FN for ch in test.name):
-                    raise PortainerError('非法测试文件名')
-                command = (f'cat /tmp/lanet-tests/{test.name}.part* | gzip -d > /tmp/lanet-tests/{test.name} '
-                           f'&& chmod 755 /tmp/lanet-tests/{test.name}')
-                eid = self.request('POST', '/containers/' + cid + '/exec',
-                                   {'AttachStdout': True, 'AttachStderr': True, 'Tty': True,
-                                    'Cmd': ['/bin/sh', '-c', command]})['Id']
-                self.request('POST', '/exec/' + eid + '/start', {'Detach': False, 'Tty': True}, raw=True)
-                state = self.request('GET', '/exec/' + eid + '/json')
-                if state['Running'] or state['ExitCode'] != 0:
-                    raise PortainerError('测试文件分片合并失败')
+                self._upload_file(cid, test, '/tmp/lanet-tests', archive_root='/tmp',
+                                  entry_prefix='lanet-tests/', exec_via_cid=True)
             results = []
             for test in tests:
                 eid = self.request('POST', '/containers/' + cid + '/exec', {

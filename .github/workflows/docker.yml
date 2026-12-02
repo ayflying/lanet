@@ -2,7 +2,10 @@
 # Lanet 容器镜像 CI：只构建官方 P2P 单程序节点 lanet-node，
 # 同步推送到 ghcr.io/ayflying 与 docker.io/ayflying。
 #
-# 触发：push 到 main（含代码/Dockerfile/CI/VERSION/README 变更）、v* tag 或手动 workflow_dispatch。
+# 触发：
+#   - 被 release.yml 通过 workflow_call 统一调度（代码/VERSION/v* tag 只跑一次 stability）；
+#   - 仅修改 build/** 或 docker.yml 时独立触发；
+#   - 支持手动 workflow_dispatch。
 # 标签策略：分支名 / 语义化版本 tag（v1.2.3 → 1.2.3, 1.2, 1）/ 根目录 VERSION
 # 文件内容（如 0.2.1）/ latest。改代码先改 VERSION 再提交，镜像即带版本号。
 # =================================================================================
@@ -12,18 +15,11 @@ name: docker
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     paths:
-      - "**.go"
-      - "sdk/go/lanet/console/**"
-      - "go.mod"
-      - "go.sum"
       - "build/**"
-      - "VERSION"
-      - "README.md"
       - ".github/workflows/docker.yml"
-      - ".github/workflows/stability.yml"
   workflow_dispatch:
+  workflow_call:
 
 env:
   REGISTRY: ghcr.io
@@ -39,10 +35,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 被 release.yml 通过 workflow_call 调用时，外层已通过同一 commit 的 stability 门禁，
+  # 不重复跑双平台回归；仅独立触发（改 build/** 或手动 dispatch）时运行。
   stability:
+    if: github.event_name != 'workflow_call'
     uses: ./.github/workflows/stability.yml
   build:
     needs: stability
+    if: ${{ !cancelled() && (needs.stability.result == 'success' || needs.stability.result == 'skipped') }}
     name: Build node
     runs-on: ubuntu-latest
     permissions:
@@ -118,8 +118,8 @@ jobs:
       - name: Sync Docker Hub description
         uses: peter-evans/dockerhub-description@432a30c9e07499fd01da9f8a49f0faf9e0ca5b77 # v4
         with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
+          username: ${{ secrets.DOCKERHUB_USER || env.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ env.DOCKERHUB_USERNAME }}/lanet-node
+          repository: ${{ secrets.DOCKERHUB_USER || env.DOCKERHUB_USERNAME }}/lanet-node
           short-description: Lanet encrypted P2P virtual LAN - lanet-node
           readme-filepath: ./build/dockerhub-README.md

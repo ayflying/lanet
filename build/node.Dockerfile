@@ -25,8 +25,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
 FROM alpine:3.20
 
 RUN apk add --no-cache ca-certificates tzdata iproute2 \
-    && addgroup -S lanet && adduser -S lanet -G lanet \
-    && mkdir -p /data && chown lanet:lanet /data
+    && mkdir -p /data
 
 COPY --from=builder /out/pvn-node /usr/local/bin/pvn-node
 

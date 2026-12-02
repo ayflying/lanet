@@ -1,12 +1,12 @@
 // sign-manifest 发布签名工具：对单个平台的二进制生成带 Ed25519 签名的
 // 版本清单（manifest 分片），CI 发版流水线用它给每个产物签名。
 //
-// 私钥来源：GitHub Actions Secrets（SELFUPDATE_SIGNING_KEY，base64 单行），
+// 私钥来源：GitHub Actions Secrets（SELFUPDATE_SIGNING_KEY，PKCS#8 PEM 原文），
 // 经环境变量或文件传入。私钥绝不入库。
 //
 // 用法：
 //
-//	go run ./cmd/sign-manifest -key <b64文件或环境变量 KEY> \
+//	go run ./cmd/sign-manifest -key <pem文件或环境变量 SELFUPDATE_SIGNING_KEY> \
 //	    -version 0.5.0 -platform windows/amd64 -file dist/lanet.exe \
 //	    -out dist/manifest-windows-amd64.json
 package main
@@ -33,21 +33,21 @@ func main() {
 	out := flag.String("out", "", "输出 manifest 分片路径（默认 stdout）")
 	flag.Parse()
 
-	privB64 := os.Getenv("SELFUPDATE_SIGNING_KEY")
-	if privB64 == "" && *keyPath != "" {
+	privPEM := os.Getenv("SELFUPDATE_SIGNING_KEY")
+	if privPEM == "" && *keyPath != "" {
 		data, err := os.ReadFile(*keyPath)
 		if err != nil {
 			fatal("读私钥文件: %v", err)
 		}
-		privB64 = string(data)
+		privPEM = string(data)
 	}
-	privB64 = strings.TrimSpace(privB64)
-	if privB64 == "" || *version == "" || *platform == "" || *file == "" {
+	privPEM = strings.TrimSpace(privPEM)
+	if privPEM == "" || *version == "" || *platform == "" || *file == "" {
 		fmt.Fprintln(os.Stderr, "参数缺失：-version/-platform/-file 必填，私钥经 -key 或 SELFUPDATE_SIGNING_KEY 提供")
 		os.Exit(2)
 	}
 
-	priv, err := parsePrivateKey(privB64)
+	priv, err := parsePrivateKey(privPEM)
 	if err != nil {
 		fatal("私钥非法: %v", err)
 	}
