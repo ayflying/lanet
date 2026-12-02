@@ -1511,24 +1511,15 @@ func (d *Discovery) connectAndIdentifyContext(ctx context.Context, id peer.ID) e
 		}
 		m.LastSeen = time.Now()
 		// verifiedMemberLocked 可能刚从空表恢复该成员（新建 Member），
-		// 也要在同一临界区同步虚拟 IP 占用表。
+		// 在解锁前同时完成占用表同步与事件快照，避免解锁后重加读锁。
 		vaddrUpdated = d.claimVirtualIPsLocked()
-	} else {
+		snapshot := cloneMember(*m)
 		d.mu.Unlock()
+		d.logVirtualIPConflicts(vaddrUpdated)
+		d.emit(snapshot)
 		return nil
 	}
 	d.mu.Unlock()
-	d.logVirtualIPConflicts(vaddrUpdated)
-	d.mu.RLock()
-	m := d.members[id.String()]
-	var snapshot Member
-	if m != nil {
-		snapshot = cloneMember(*m)
-	}
-	d.mu.RUnlock()
-	if m != nil {
-		d.emit(snapshot)
-	}
 	return nil
 }
 
@@ -1832,30 +1823,17 @@ func (d *Discovery) fetchInfo(ctx context.Context, id peer.ID) (infoPayload, err
 	if err != nil {
 		return infoPayload{}, err
 	}
-	// ctx 取消/截止监听：主动 Reset 流，使下方 Decode 立即解除阻塞。
-	// 否则纯 WithCancel 取消时只能等流默认 10s 截止，defer 里的 Reset 因函数
-	// 尚未返回无法执行，取消形同虚设——解码会一直阻塞到流超时（见
-	// TestInfoDeadlineCancelReset 场景②：无 deadline 主动 cancel）。
-	ctxDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = stream.Reset()
-		case <-ctxDone:
-		}
-	}()
-	// ctx 取消/截止时 Reset 而非优雅关闭：半关闭状态下优雅 Close 会等对方读
-	// 完成，取消场景无法立即释放流；Reset 直接发 RST 让本端立刻返回。
+	// 真实流截止时间：携带更短 ctx 截止时取 ctx，否则用默认握手超时。
+	_ = stream.SetDeadline(infoStreamDeadline(ctx))
+	// 复用 bindControlIO（context.AfterFunc）监听取消并立即 Reset，避免手写监听 goroutine。
+	defer bindControlIO(ctx, stream)()
 	defer func() {
-		close(ctxDone)
 		if ctx.Err() != nil {
 			_ = stream.Reset()
 		} else {
 			_ = stream.Close()
 		}
 	}()
-	// 真实流截止时间：携带更短 ctx 截止时取 ctx，否则用默认握手超时。
-	_ = stream.SetDeadline(infoStreamDeadline(ctx))
 	connectRequest, _ := ctx.Value(connectRequestKey{}).(bool)
 	req := infoPayload{
 		ConnectRequest: connectRequest,

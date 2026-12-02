@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// staleTrayTaskXML 真机抓取的任务定义（缺 <RunLevel>，触发用户 ANYANG-PC\ay）。
+// staleTrayTaskXML 真机抓取的任务定义（缺 <RunLevel>，触发用户 TEST-PC\tester）。
 const staleTrayTaskXML = `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -23,7 +23,7 @@ const staleTrayTaskXML = `<?xml version="1.0" encoding="UTF-16"?>
   </RegistrationInfo>
   <Principals>
     <Principal id="Author">
-      <UserId>S-1-5-21-2079961313-745938444-792566237-1002</UserId>
+      <UserId>S-1-5-21-1000000000-2000000000-3000000000-1001</UserId>
       <LogonType>InteractiveToken</LogonType>
     </Principal>
   </Principals>
@@ -35,7 +35,7 @@ const staleTrayTaskXML = `<?xml version="1.0" encoding="UTF-16"?>
   </Settings>
   <Triggers>
     <LogonTrigger>
-      <UserId>ANYANG-PC\ay</UserId>
+      <UserId>TEST-PC\tester</UserId>
     </LogonTrigger>
   </Triggers>
   <Actions Context="Author">
@@ -52,14 +52,14 @@ const healthyTrayTaskXML = `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Principals>
     <Principal id="Author">
-      <UserId>S-1-5-21-2079961313-745938444-792566237-1002</UserId>
+      <UserId>S-1-5-21-1000000000-2000000000-3000000000-1001</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>HighestAvailable</RunLevel>
     </Principal>
   </Principals>
   <Triggers>
     <LogonTrigger>
-      <UserId>ANYANG-PC\ay</UserId>
+      <UserId>TEST-PC\tester</UserId>
     </LogonTrigger>
   </Triggers>
   <Actions Context="Author">
@@ -81,7 +81,7 @@ func TestTrayTaskStaleDetectsMissingRunLevel(t *testing.T) {
 	if parsed.Principals.Principal.RunLevel != "" {
 		t.Fatalf("真机夹具应缺少 RunLevel，实际 %q", parsed.Principals.Principal.RunLevel)
 	}
-	reason := trayTaskStaleReason(parsed, `D:\lanet-node\lanet.exe`, `D:\lanet-node\lanet.json`, `ANYANG-PC\ay`)
+	reason := trayTaskStaleReason(parsed, `D:\lanet-node\lanet.exe`, `D:\lanet-node\lanet.json`, `TEST-PC\tester`)
 	if reason == "" {
 		t.Fatal("缺 RunLevel 的任务应判为过期（否则登录启动永远失败且无人修正）")
 	}
@@ -97,7 +97,7 @@ func TestTrayTaskHealthyNotStale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析任务定义失败: %v", err)
 	}
-	if reason := trayTaskStaleReason(parsed, `D:\lanet-node\lanet.exe`, `D:\lanet-node\lanet.json`, `ANYANG-PC\ay`); reason != "" {
+	if reason := trayTaskStaleReason(parsed, `D:\lanet-node\lanet.exe`, `D:\lanet-node\lanet.json`, `TEST-PC\tester`); reason != "" {
 		t.Errorf("正确任务被误判为过期: %s", reason)
 	}
 	// 开机场景服务先于登录启动，此时不知道交互用户；不得因此判为过期。
@@ -124,13 +124,13 @@ func TestTrayTaskStaleOnPathArgsOrUserChange(t *testing.T) {
 			t.Actions.Exec.Arguments = `-config "D:\lanet-node\lanet.json"`
 		}, "启动参数"},
 		{"丢配置路径", func(t *trayInstalledTask) { t.Actions.Exec.Arguments = "-tray" }, "启动参数"},
-		{"换了登录用户", func(t *trayInstalledTask) { t.Triggers.Logon.UserID = `ANYANG-PC\other` }, "触发用户"},
+		{"换了登录用户", func(t *trayInstalledTask) { t.Triggers.Logon.UserID = `TEST-PC\other` }, "触发用户"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			mutated := base
 			c.mutate(&mutated)
-			reason := trayTaskStaleReason(mutated, exe, cfg, `ANYANG-PC\ay`)
+			reason := trayTaskStaleReason(mutated, exe, cfg, `TEST-PC\tester`)
 			if !strings.Contains(reason, c.wantSub) {
 				t.Errorf("期望原因含 %q，实际 %q", c.wantSub, reason)
 			}
@@ -181,7 +181,7 @@ func TestDecodeTrayTaskXMLBytes(t *testing.T) {
 // TestTrayTaskXMLRoundTripNotStale 自洽性：按当前版本生成的定义，判定必须为「一致」。
 // 这条锁住「重建后的任务不会被自己判成过期」，否则服务每轮启动都会反复 /F 覆盖。
 func TestTrayTaskXMLRoundTripNotStale(t *testing.T) {
-	const user = `ANYANG-PC\ay`
+	const user = `TEST-PC\tester`
 	doc, err := trayTaskXMLFor(user)
 	if err != nil {
 		t.Fatalf("生成任务定义失败: %v", err)

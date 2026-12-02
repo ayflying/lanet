@@ -1,7 +1,10 @@
 package lanet
 
 import (
+	"encoding/json"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/ayflying/pvn/pkg/netmapclient"
@@ -12,10 +15,10 @@ import (
 // 必须基于调用方传入的同一份快照，任意顺序、任意次数结果都一致。
 func TestFindNetMapMemberSameSnapshotAlwaysConsistent(t *testing.T) {
 	members := []netmapclient.Member{
-		{PeerID: "peer-docker", Name: "docker-server", VirtualIP: "10.7.107.102"},
-		{PeerID: "peer-fnos", Name: "fnos", VirtualIP: "10.7.122.184"},
-		{PeerID: "peer-share", Name: "sonow-Share", VirtualIP: "10.7.189.26"},
-		{PeerID: "peer-yunloli", Name: "yunloli-server", VirtualIP: "10.7.204.166"},
+		{PeerID: "peer-a", Name: "node-a", VirtualIP: "10.7.1.1"},
+		{PeerID: "peer-b", Name: "node-b", VirtualIP: "10.7.1.2"},
+		{PeerID: "peer-c", Name: "node-c", VirtualIP: "10.7.1.3"},
+		{PeerID: "peer-d", Name: "node-d", VirtualIP: "10.7.1.4"},
 	}
 	rng := rand.New(rand.NewSource(1))
 	for round := 0; round < 200; round++ {
@@ -33,5 +36,31 @@ func TestFindNetMapMemberSameSnapshotAlwaysConsistent(t *testing.T) {
 	}
 	if got := findNetMapMember(members, "peer-not-exist"); got != nil {
 		t.Fatalf("不存在的成员应返回 nil，实际 %+v", got)
+	}
+}
+
+// 回归：/api/local-info 须同时返回 os_hostname（与 /api/member-info 对齐）和 hostname，
+// 避免控制台「本机信息」弹窗主机名恒显示「—」。
+func TestAPILocalInfoIncludesOSHostname(t *testing.T) {
+	c := &Client{
+		cfg:    Config{Name: "local-node", OS: "linux", Version: "0.6.9"},
+		myIP:   "10.7.1.10",
+		peerID: "peer-local",
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/local-info", nil)
+	c.apiLocalInfo(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var body struct {
+		Hostname   string `json:"hostname"`
+		OSHostname string `json:"os_hostname"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Hostname == "" || body.OSHostname != body.Hostname {
+		t.Fatalf("os_hostname 应与 hostname 一致且非空: hostname=%q os_hostname=%q", body.Hostname, body.OSHostname)
 	}
 }

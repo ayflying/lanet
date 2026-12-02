@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -511,31 +512,12 @@ func (d *DB) DeleteSetting(ctx context.Context, key string) error {
 // joinAddrs / splitAddrs：地址列表用逗号存成单列（与 peers 的历史做法一致）。
 // multiaddr 本身不含逗号，故无需转义。
 func joinAddrs(addrs []string) string {
-	out := ""
-	for i, a := range addrs {
-		if i > 0 {
-			out += ","
-		}
-		out += a
-	}
-	return out
+	return strings.Join(addrs, ",")
 }
 
 func splitAddrs(s string) []string {
 	if s == "" {
 		return nil
 	}
-	return NormalizeAddrs(splitOnComma(s))
-}
-
-func splitOnComma(s string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == ',' {
-			out = append(out, s[start:i])
-			start = i + 1
-		}
-	}
-	return append(out, s[start:])
+	return NormalizeAddrs(strings.Split(s, ","))
 }

@@ -19,10 +19,14 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
+
+	lproto "github.com/ayflying/pvn/pkg/protocol"
 )
 
 // dnsListenAddr 内置 DNS 服务默认监听地址（本机回环，仅本机解析器使用）。
@@ -214,7 +218,7 @@ func (d *DNSServer) serveTCP(conn net.Conn) {
 	_ = conn.SetDeadline(time.Now().Add(d.connTimeout))
 	var lenBuf [2]byte
 	for {
-		if _, err := ioReadFull(conn, lenBuf[:]); err != nil {
+		if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
 			return
 		}
 		n := binary.BigEndian.Uint16(lenBuf[:])
@@ -222,7 +226,7 @@ func (d *DNSServer) serveTCP(conn net.Conn) {
 			return
 		}
 		msg := make([]byte, n)
-		if _, err := ioReadFull(conn, msg); err != nil {
+		if _, err := io.ReadFull(conn, msg); err != nil {
 			return
 		}
 		resp := d.handleQuery(msg)
@@ -237,19 +241,6 @@ func (d *DNSServer) serveTCP(conn net.Conn) {
 			return
 		}
 	}
-}
-
-// ioReadFull 读满 buf 或返回错误。
-func ioReadFull(conn net.Conn, buf []byte) (int, error) {
-	total := 0
-	for total < len(buf) {
-		n, err := conn.Read(buf[total:])
-		if err != nil {
-			return total, err
-		}
-		total += n
-	}
-	return total, nil
 }
 
 // DNS RCODE 常量（低 4 位）。
@@ -305,9 +296,8 @@ func (d *DNSServer) handleQuery(query []byte) []byte {
 	if qtype == 1 {
 		parsed = net.ParseIP(member.VirtualIP).To4()
 	} else {
-		parsed = net.ParseIP(member.VirtualIPv6).To16()
-		if parsed != nil && (parsed.To4() != nil || parsed[0] != 0xfd || parsed[1] != 0x00 || parsed[2] != 0x6c || parsed[3] != 0x61 || parsed[4] != 0x6e || parsed[5] != 0x65) {
-			parsed = nil
+		if addr, err := netip.ParseAddr(member.VirtualIPv6); err == nil && addr.Is6() && lproto.LanetULAIPv6Prefix.Contains(addr) {
+			parsed = addr.AsSlice()
 		}
 	}
 	if parsed == nil {

@@ -1215,10 +1215,11 @@ func (c *Client) startTUN(ctx context.Context) {
 	// 路由形态一致。L3 Wintun 没有二层 ARP，应同时写入永久邻居占位项；否则
 	// Windows 会把对端项变成 Unreachable，IP 包根本不会进入 TUN。只增量添加，
 	// 避免路由窗口，也避免每次刷新都重建邻居项。
-	if runtime.GOOS == "windows" || c.disc != nil {
+	// 仅 Windows Wintun 需要周期补写 /32 on-link 路由与永久邻居项；
+	// 非 Windows 下 EnsureRoute/EnsureNeighbor 为空操作，不启动无效空转 goroutine。
+	if runtime.GOOS == "windows" {
 		go func() {
 			knownRoutes := make(map[string]struct{})
-			knownNeighbors := make(map[string]struct{})
 			knownIPv6Routes := make(map[string]struct{})
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
@@ -1243,15 +1244,8 @@ func (c *Client) startTUN(ctx context.Context) {
 						}
 						knownRoutes[m.VirtualIP] = struct{}{}
 					}
-					if _, ok := knownNeighbors[m.VirtualIP]; !ok {
-						if err := tundevice.EnsureNeighbor(name, m.VirtualIP); err != nil {
-							c.logf("成员邻居项写入失败 %s: %v", m.VirtualIP, err)
-							continue
-						}
-						knownNeighbors[m.VirtualIP] = struct{}{}
-					} else if err := tundevice.EnsureNeighbor(name, m.VirtualIP); err != nil {
-						delete(knownNeighbors, m.VirtualIP)
-						c.logf("成员邻居项刷新失败 %s: %v", m.VirtualIP, err)
+					if err := tundevice.EnsureNeighbor(name, m.VirtualIP); err != nil {
+						c.logf("成员邻居项维护失败 %s: %v", m.VirtualIP, err)
 					}
 				}
 				select {
@@ -1513,7 +1507,7 @@ func hasCircuit(address interface{ ValueForProtocol(int) (string, error) }) bool
 	if address == nil {
 		return false
 	}
-	_, err := address.ValueForProtocol(290) // P_CIRCUIT
+	_, err := address.ValueForProtocol(ma.P_CIRCUIT)
 	return err == nil
 }
 

@@ -99,36 +99,63 @@ func Decode(code string) (peerID, hostPort string, err error) {
 	return id, addrs[0], nil
 }
 
+type parsedHostPort struct {
+	raw  string
+	ip   net.IP
+	port string
+}
+
+// decodeParsed 单次解析并校验连接码，供 DecodeList 与 ToMultiaddrs 共用，避免重复解析。
+func decodeParsed(code string) (peer.ID, []parsedHostPort, error) {
+	code = strings.TrimSpace(code)
+	if !strings.HasPrefix(strings.ToLower(code), Scheme+"://") {
+		return "", nil, fmt.Errorf("不是连接码（需以 %s:// 开头）", Scheme)
+	}
+	rest := code[len(Scheme)+3:]
+	var rawID string
+	var rawHostPorts []string
+	if i := strings.IndexByte(rest, '@'); i >= 0 {
+		rawID, rawHostPorts = rest[:i], splitHostPorts(rest[i+1:])
+	} else {
+		rawID = rest
+	}
+	rawID = strings.Trim(rawID, "/")
+	pid, derr := peer.Decode(rawID)
+	if derr != nil {
+		return "", nil, fmt.Errorf("连接码中的节点 ID 无效: %w", derr)
+	}
+	parsed := make([]parsedHostPort, 0, len(rawHostPorts))
+	for _, hp := range rawHostPorts {
+		h, port, herr := net.SplitHostPort(hp)
+		if herr != nil || h == "" {
+			return "", nil, fmt.Errorf("连接码中的地址段无效（应为 IP:端口，IPv6 需方括号）: %q", hp)
+		}
+		ip := parseHostIP(h)
+		if ip == nil {
+			return "", nil, fmt.Errorf("连接码中的地址段不是合法 IP: %q", hp)
+		}
+		parsed = append(parsed, parsedHostPort{raw: hp, ip: ip, port: port})
+	}
+	return pid, parsed, nil
+}
+
 // DecodeList 解析连接码，返回节点 ID 与**全部** hostPort（可能为空列表）。
 // 返回的各 hostPort 已做好拨号侧的 multiaddr 组装准备。
 //
 // 手写解析而非 net/url：地址段可能含多个「IP:端口」（逗号分隔），
 // url.Parse 会把 "1.2.3.4:4001,5.6.7.8:4001" 的端口段判为非法并报错。
 func DecodeList(code string) (peerID string, hostPorts []string, err error) {
-	code = strings.TrimSpace(code)
-	if !strings.HasPrefix(strings.ToLower(code), Scheme+"://") {
-		return "", nil, fmt.Errorf("不是连接码（需以 %s:// 开头）", Scheme)
+	pid, parsed, err := decodeParsed(code)
+	if err != nil {
+		return "", nil, err
 	}
-	rest := code[len(Scheme)+3:]
-	if i := strings.IndexByte(rest, '@'); i >= 0 {
-		peerID, hostPorts = rest[:i], splitHostPorts(rest[i+1:])
-	} else {
-		peerID = rest
-	}
-	peerID = strings.Trim(peerID, "/")
-	if _, derr := peer.Decode(peerID); derr != nil {
-		return "", nil, fmt.Errorf("连接码中的节点 ID 无效: %w", derr)
-	}
-	for _, hp := range hostPorts {
-		h, _, herr := net.SplitHostPort(hp)
-		if herr != nil || h == "" {
-			return "", nil, fmt.Errorf("连接码中的地址段无效（应为 IP:端口，IPv6 需方括号）: %q", hp)
-		}
-		if parseHostIP(h) == nil {
-			return "", nil, fmt.Errorf("连接码中的地址段不是合法 IP: %q", hp)
+	if len(parsed) > 0 {
+		hostPorts = make([]string, len(parsed))
+		for i, p := range parsed {
+			hostPorts[i] = p.raw
 		}
 	}
-	return peerID, hostPorts, nil
+	return pid.String(), hostPorts, nil
 }
 
 // parseHostIP 解析主机段为 IP；IPv6 zone（fe80::1%12）会被剥离——
@@ -142,7 +169,7 @@ func parseHostIP(host string) net.IP {
 
 // IsInviteCode 判断字符串是否形如连接码。
 func IsInviteCode(s string) bool {
-	_, _, err := Decode(s)
+	_, _, err := decodeParsed(s)
 	return err == nil
 }
 
@@ -151,15 +178,11 @@ func IsInviteCode(s string) bool {
 // 拨号侧逐个尝试，任一可达即建连成功——这正是多地址连接码的价值。
 // 无地址（仅身份形式）时返回空列表，调用方退回按 ID 查找。
 func ToMultiaddrs(code string) (peer.ID, []ma.Multiaddr, error) {
-	id, hostPorts, err := DecodeList(code)
+	pid, parsed, err := decodeParsed(code)
 	if err != nil {
 		return "", nil, err
 	}
-	pid, derr := peer.Decode(id)
-	if derr != nil {
-		return "", nil, fmt.Errorf("节点 ID 无效: %w", derr)
-	}
-	if len(hostPorts) == 0 {
+	if len(parsed) == 0 {
 		return pid, nil, nil
 	}
 	mustAddr := func(s string) ma.Multiaddr {
@@ -169,27 +192,22 @@ func ToMultiaddrs(code string) (peer.ID, []ma.Multiaddr, error) {
 		}
 		return m
 	}
-	out := make([]ma.Multiaddr, 0, len(hostPorts)*2)
-	for _, hostPort := range hostPorts {
-		host, port, _ := net.SplitHostPort(hostPort)
-		ip := parseHostIP(host)
-		if ip == nil {
-			return pid, nil, fmt.Errorf("地址段不是合法 IP: %q", host)
-		}
+	out := make([]ma.Multiaddr, 0, len(parsed)*2)
+	for _, p := range parsed {
 		// 规范化为点分/冒号形式：IPv4-mapped IPv6（::ffff:1.2.3.4）
 		// 直接用原串会拼出非法的 /ip4/::ffff:1.2.3.4/...。
-		if ip4 := ip.To4(); ip4 != nil {
-			host = ip4.String()
+		if ip4 := p.ip.To4(); ip4 != nil {
+			host := ip4.String()
 			out = append(out,
-				mustAddr(fmt.Sprintf("/ip4/%s/tcp/%s", host, port)),
-				mustAddr(fmt.Sprintf("/ip4/%s/udp/%s/quic-v1", host, port)),
+				mustAddr(fmt.Sprintf("/ip4/%s/tcp/%s", host, p.port)),
+				mustAddr(fmt.Sprintf("/ip4/%s/udp/%s/quic-v1", host, p.port)),
 			)
 			continue
 		}
-		host = ip.String()
+		host := p.ip.String()
 		out = append(out,
-			mustAddr(fmt.Sprintf("/ip6/%s/tcp/%s", host, port)),
-			mustAddr(fmt.Sprintf("/ip6/%s/udp/%s/quic-v1", host, port)),
+			mustAddr(fmt.Sprintf("/ip6/%s/tcp/%s", host, p.port)),
+			mustAddr(fmt.Sprintf("/ip6/%s/udp/%s/quic-v1", host, p.port)),
 		)
 	}
 	return pid, out, nil

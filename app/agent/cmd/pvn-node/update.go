@@ -785,13 +785,12 @@ func stageNewBinary(newExe, exePath string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("发布待更新程序失败: %w", err)
 	}
-	data, err := os.ReadFile(pendingExe)
+	sum, err := selfupdate.FileSHA256(pendingExe)
 	if err != nil {
 		_ = os.Remove(pendingExe)
 		return err
 	}
-	sum := sha256.Sum256(data)
-	marker, err := json.Marshal(pendingUpdateMarker{SHA256: hex.EncodeToString(sum[:])})
+	marker, err := json.Marshal(pendingUpdateMarker{SHA256: sum})
 	if err != nil {
 		_ = os.Remove(pendingExe)
 		return err
@@ -867,21 +866,15 @@ func applyPendingUpdate(exePath string) (bool, error) {
 		dropPendingUpdate(exePath)
 		return false, errors.New("待更新标记非法（摘要长度错误），已丢弃")
 	}
-	f, err := os.Open(candidate)
+	gotSum, err := selfupdate.FileSHA256(candidate)
 	if err != nil {
-		dropPendingUpdate(exePath)
-		return false, fmt.Errorf("待更新程序缺失，已丢弃: %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			dropPendingUpdate(exePath)
+			return false, fmt.Errorf("待更新程序缺失，已丢弃: %w", err)
+		}
+		return false, err
 	}
-	h := sha256.New()
-	_, copyErr := io.Copy(h, f)
-	closeErr := f.Close()
-	if copyErr != nil {
-		return false, copyErr
-	}
-	if closeErr != nil {
-		return false, closeErr
-	}
-	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), marker.SHA256) {
+	if !strings.EqualFold(gotSum, marker.SHA256) {
 		return false, errors.New("待更新程序 SHA256 不匹配，拒绝切换（保留现场待排查）")
 	}
 	backup := exePath + ".rollback"

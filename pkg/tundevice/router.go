@@ -23,8 +23,6 @@ import (
 
 // virtioNetHdrLen Linux 端 wireguard/tun 以 IFF_VNET_HDR 打开 TUN 时的
 // virtio 网络头长度（库源码 offload_linux.go: unsafe.Sizeof(virtioNetHdr{})）。
-var lanetVirtualIPv6Prefix = netip.MustParsePrefix("fd00:6c61:6e65::/48")
-
 const (
 	maxPacketSize      = 65535
 	virtioNetHdrLen    = 10
@@ -340,7 +338,7 @@ func (r *Router) enqueuePacket(ctx context.Context, packet []byte) error {
 		return nil
 	}
 	destinationAddr, err := netip.ParseAddr(destination)
-	if err != nil || (!destinationAddr.IsGlobalUnicast() && !lanetVirtualIPv6Prefix.Contains(destinationAddr)) || (destinationAddr.Is6() && destinationAddr.IsPrivate() && !lanetVirtualIPv6Prefix.Contains(destinationAddr)) {
+	if err != nil || (!destinationAddr.IsGlobalUnicast() && !lanetULAIPv6Prefix.Contains(destinationAddr)) || (destinationAddr.Is6() && destinationAddr.IsPrivate() && !lanetULAIPv6Prefix.Contains(destinationAddr)) {
 		return nil
 	}
 

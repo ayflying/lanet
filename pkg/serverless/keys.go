@@ -17,6 +17,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+
+	lproto "github.com/ayflying/pvn/pkg/protocol"
 )
 
 // PublicNetworkKey 历史公共网络密钥：早期版本 NetworkKey 留空时使用的固定值。
@@ -116,5 +118,5 @@ func DeriveVirtualIPv6(groupKey []byte, peerID string) string {
 // 私有 DHT 前缀默认是全网共享的 serverless.PrivateDHTPrefix（按群派生版本
 // 见 protocol.DHTPrefixFor，仅 LegacyGroupDHT 过渡开关使用）。
 func GroupFingerprint(groupKey []byte) string {
-	return hex.EncodeToString(groupKey[:4])
+	return lproto.GroupFingerprint(groupKey)
 }

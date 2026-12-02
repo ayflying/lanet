@@ -173,6 +173,19 @@ func TestMergeAddrsFirst(t *testing.T) {
 	}
 }
 
+// TestParseAdvertiseSpecMatchesValidateCount 回归验证：ValidateAdvertiseSpec 按输入条目数
+// 允许最多 8 项，parseAdvertiseSpec 展开 TCP+QUIC 后不得因总 multiaddr 数超 8 而静默丢弃第 5 项。
+func TestParseAdvertiseSpecMatchesValidateCount(t *testing.T) {
+	spec := "203.0.113.1:4001,203.0.113.2:4001,203.0.113.3:4001,203.0.113.4:4001,203.0.113.5:4001"
+	if err := ValidateAdvertiseSpec(spec); err != nil {
+		t.Fatalf("5 条合法地址应通过校验: %v", err)
+	}
+	got := parseAdvertiseSpec(spec)
+	if len(got) != 10 {
+		t.Fatalf("5 条 IP:port 应全部展开为 10 条 TCP+QUIC multiaddr，实际 %d: %v", len(got), got)
+	}
+}
+
 // --- 测试助手 ---
 
 func assertAddrStrings(t *testing.T, got []ma.Multiaddr, want []string) {

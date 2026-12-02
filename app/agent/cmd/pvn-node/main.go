@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -783,13 +784,9 @@ func membersSignature(members []netmapclient.Member) string {
 	for _, m := range members {
 		rows = append(rows, row{m.VirtualIP, m.Name})
 	}
-	for i := 0; i < len(rows); i++ {
-		for j := i + 1; j < len(rows); j++ {
-			if rows[j].ip < rows[i].ip {
-				rows[i], rows[j] = rows[j], rows[i]
-			}
-		}
-	}
+	slices.SortFunc(rows, func(a, b row) int {
+		return strings.Compare(a.ip, b.ip)
+	})
 	parts := make([]string, len(rows))
 	for i, r := range rows {
 		parts[i] = r.name + "@" + r.ip
@@ -1327,8 +1324,9 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 				writeJSONLocal(w, http.StatusBadRequest, map[string]string{"error": "firewall 必须是 deny-all / allow-list / allow-all"})
 				return
 			}
+			prev := read()
 			if req.Firewall == "" {
-				req.Firewall = read().Firewall
+				req.Firewall = prev.Firewall
 			}
 			if req.Console == "" || req.Name == "" {
 				writeJSONLocal(w, http.StatusBadRequest, map[string]string{"error": "name 与 console 不能为空"})
@@ -1339,10 +1337,8 @@ func nodeConfigRoutes(path string, eff nodeRuntime, nodeRef func() *lanet.Client
 			}
 			// 公共 DHT 时长：≤0 视为请求未携带该字段，保留原值或默认 10 分钟。
 			if req.PublicDHTMinutes <= 0 {
-				prev := read()
 				req.PublicDHTMinutes = publicDHTMinutesOr(prev.PublicDHTMinutes)
 			}
-			prev := read()
 			// 网络密钥：nil = 请求体没带该字段 → 保留原值。整份保存会把未提供
 			// 的字段按零值落盘，而 network_key 一旦丢了节点就会切到「按身份
 			// 派生的本机专属网络」（虚拟 IP 变、成员表清空），代价极大；

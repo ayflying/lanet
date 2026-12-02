@@ -1266,13 +1266,17 @@ function copyText(text, el) {
     clearTimeout(toast._hideTimer);
     toast._hideTimer = setTimeout(() => { toast.style.display = 'none'; }, 500);
   };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(() => {});
-  } else {
+  const fallbackCopy = () => {
     const ta = document.createElement('textarea');
     ta.value = text; document.body.appendChild(ta); ta.select();
     try { if (document.execCommand('copy')) done(); } catch (e) {}
     ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    // 非安全上下文（如局域网 HTTP 控制台）下 clipboard.writeText 会拒绝，回退 execCommand。
+    navigator.clipboard.writeText(text).then(done).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
   }
 }
 

@@ -169,19 +169,27 @@ func SetAdvertiseSpec(spec string) {
 // 非法项跳过而不报错：这是运行期配置，一条写错不该让整个节点起不来。
 func parseAdvertiseSpec(spec string) []ma.Multiaddr {
 	var out []ma.Multiaddr
+	seen := 0
 	for _, raw := range strings.Split(spec, ",") {
 		item := strings.TrimSpace(raw)
 		if item == "" {
 			continue
 		}
+		if seen >= maxAdvertise {
+			break
+		}
 		if strings.HasPrefix(item, "/") {
 			if a, err := ma.NewMultiaddr(item); err == nil {
 				out = append(out, a)
+				seen++
 			}
 			continue
 		}
 		host, port, err := net.SplitHostPort(item)
 		if err != nil {
+			continue
+		}
+		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
 			continue
 		}
 		ip, err := netip.ParseAddr(host)
@@ -190,12 +198,7 @@ func parseAdvertiseSpec(spec string) []ma.Multiaddr {
 		}
 		ip = ip.Unmap()
 		out = append(out, hostPortAddrs(ip, port)...)
-		if len(out) >= maxAdvertise {
-			break
-		}
-	}
-	if len(out) > maxAdvertise {
-		out = out[:maxAdvertise]
+		seen++
 	}
 	return out
 }

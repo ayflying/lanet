@@ -179,17 +179,10 @@ func envOr(key, fallback string) string {
 
 func splitAddresses(value string) []string {
 	var addresses []string
-	var start int
-	for index, char := range value {
-		if char == ',' {
-			if index > start {
-				addresses = append(addresses, value[start:index])
-			}
-			start = index + 1
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			addresses = append(addresses, part)
 		}
-	}
-	if start < len(value) {
-		addresses = append(addresses, value[start:])
 	}
 	return addresses
 }

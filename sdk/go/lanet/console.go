@@ -440,7 +440,7 @@ func (c *Client) apiState(w http.ResponseWriter, r *http.Request) {
 		"invite_code":           c.InviteCode(),
 		"pending":               pending,
 		"pending_count":         len(pending),
-		"trusted_count":         len(c.TrustedPeers()),
+		"trusted_count":         len(trusted),
 		"auto_accept":           c.cfg.AutoAccept,
 		"require_approval":      c.requireApproval(),
 		"db_path":               c.PeersDBPath(),
@@ -454,12 +454,7 @@ func (c *Client) apiConnectPeer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Address string `json:"address"`
 	}
-	if err := decodeConsoleBody(w, r, &req); err != nil {
-		if isMaxBytesErr(err) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（上限 4MB）"})
-			return
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体非法: " + err.Error()})
+	if !c.decodeBody(w, r, &req) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -601,12 +596,7 @@ func (c *Client) apiConnectSeed(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Seed string `json:"seed"`
 	}
-	if err := decodeConsoleBody(w, r, &req); err != nil {
-		if isMaxBytesErr(err) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（上限 4MB）"})
-			return
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体非法: " + err.Error()})
+	if !c.decodeBody(w, r, &req) {
 		return
 	}
 	peerID, err := c.ConnectSeed(req.Seed)
@@ -652,12 +642,7 @@ func (c *Client) apiSetFirewall(w http.ResponseWriter, r *http.Request) {
 		Mode  firewall.Mode   `json:"mode"`
 		Rules []firewall.Rule `json:"rules"`
 	}
-	if err := decodeConsoleBody(w, r, &req); err != nil {
-		if isMaxBytesErr(err) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（上限 4MB）"})
-			return
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体非法: " + err.Error()})
+	if !c.decodeBody(w, r, &req) {
 		return
 	}
 	c.fw.Set(req.Mode, req.Rules)
@@ -672,12 +657,7 @@ func (c *Client) apiSetForwards(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Forwards []LANForward `json:"forwards"`
 	}
-	if err := decodeConsoleBody(w, r, &req); err != nil {
-		if isMaxBytesErr(err) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（上限 4MB）"})
-			return
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体非法: " + err.Error()})
+	if !c.decodeBody(w, r, &req) {
 		return
 	}
 	for _, f := range req.Forwards {
@@ -789,6 +769,7 @@ func (c *Client) apiLocalInfo(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hostname":     hostname,
+		"os_hostname":  hostname,
 		"os":           c.cfg.OS,
 		"platform":     c.platform(),
 		"go_version":   runtime.Version(),

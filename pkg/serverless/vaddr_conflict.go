@@ -45,6 +45,7 @@ package serverless
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -257,7 +258,7 @@ func (t *virtualIPTable) syncLocked(groupKey []byte, ids []string) (updated, add
 		}
 		if prev != nil && prev.IP == next.IP && prev.BaseIP == next.BaseIP &&
 			prev.Salt == next.Salt && prev.Unresolved == next.Unresolved &&
-			equalStrings(prev.Losers, next.Losers) {
+			slices.Equal(prev.Losers, next.Losers) {
 			continue // 无变化
 		}
 		if prev != nil {
@@ -500,18 +501,6 @@ func (d *Discovery) logVirtualIPConflicts(updated []string) {
 }
 
 // ---- 小工具 ----
-
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
 
 // appendSorted 插入并保持升序（调用方保证不重复）。
 func appendSorted(list []string, id string) []string {

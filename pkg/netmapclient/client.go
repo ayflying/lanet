@@ -1,10 +1,12 @@
 package netmapclient
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,26 +141,31 @@ func (c *Client) Routes() []Route {
 			Addrs:       append([]string(nil), member.Addrs...),
 		})
 	}
-	for i := 1; i < len(routes); i++ {
-		for j := i; j > 0 && routes[j].VirtualIP < routes[j-1].VirtualIP; j-- {
-			routes[j], routes[j-1] = routes[j-1], routes[j]
-		}
-	}
+	slices.SortFunc(routes, func(a, b Route) int {
+		return cmp.Compare(a.VirtualIP, b.VirtualIP)
+	})
 	return routes
 }
 
-// Resolve 根据目标虚拟 IP 查找对端 PeerID 与地址。
+// Resolve 根据目标虚拟 IP 查找对端 PeerID 与地址（直接遍历快照，避免无谓拷贝与排序）。
 func (c *Client) Resolve(virtualIP string) (Route, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	var match Route
 	found := false
-	for _, route := range c.Routes() {
-		if route.VirtualIP != virtualIP && route.VirtualIPv6 != virtualIP {
+	for _, member := range c.snapshot.Members {
+		if member.VirtualIP != virtualIP && member.VirtualIPv6 != virtualIP {
 			continue
 		}
 		if found {
 			return Route{}, false
 		}
-		match = route
+		match = Route{
+			VirtualIP:   member.VirtualIP,
+			VirtualIPv6: member.VirtualIPv6,
+			PeerID:      member.PeerID,
+			Addrs:       append([]string(nil), member.Addrs...),
+		}
 		found = true
 	}
 	return match, found
