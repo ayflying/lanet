@@ -54,22 +54,3 @@ func TestGroupProtoIDIsolatesGroups(t *testing.T) {
 		}
 	}
 }
-
-// TestDHTPrefixFor 私有 DHT 前缀派生：稳定、异群不同、以 /lanet/ 为根、
-// 且不等于历史固定前缀 /lanet（老网络与新网络必须隔离）。
-func TestDHTPrefixFor(t *testing.T) {
-	ga, gb := groupKeyFor("alpha"), groupKeyFor("beta")
-	pa, pb := DHTPrefixFor(ga), DHTPrefixFor(ga)
-	if pa != pb {
-		t.Fatalf("前缀派生不稳定: %s != %s", pa, pb)
-	}
-	if DHTPrefixFor(gb) == pa {
-		t.Fatal("异群前缀不应相同")
-	}
-	if pa == "/lanet" {
-		t.Fatal("派生前缀不得等于历史固定前缀")
-	}
-	if !strings.HasPrefix(pa, "/lanet/") || strings.Contains(pa[7:], "/") {
-		t.Fatalf("前缀形态不符: %s", pa)
-	}
-}

@@ -8,8 +8,8 @@
 // 段拼进 ID（GroupProtoID）。效果——
 //   - 不知道网络密钥的节点构造不出正确的协议 ID，multistream 协商阶段即被拒，
 //     根本进不到应用层 handler：零无效握手、零伪造待审批、零探测流量；
-//   - 私有 DHT 前缀同样按群派生（见 serverless 侧），彻底结束「所有 lanet
-//     部署共用一张全局路由网」带来的跨群路由表膨胀与查询中继流量。
+//   - 私有 DHT 使用全网共享固定前缀 /lanet（由 serverless.PrivateDHTPrefix 定义），
+//     路由互助覆盖全网，隐私与访问隔离由 RendezvousKey 与 GroupProtoID 承担。
 //
 // 数据面协议（Tunnel / PortFWD）保持全局固定 ID：它们承载的是虚拟 IP 数据包
 // 与端口转发，入向已有防火墙 + 成员门把关，且必须允许同群「新老版本」直接互连
@@ -17,7 +17,6 @@
 package protocol
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 
 	"github.com/libp2p/go-libp2p/core/protocol"
@@ -68,28 +67,4 @@ func GroupFingerprint(groupKey []byte) string {
 // 异群节点连协议都协商不上，从传输层即完成隔离。
 func GroupProtoID(base string, groupKey []byte) protocol.ID {
 	return protocol.ID("/lanet/" + GroupFingerprint(groupKey) + "/" + base + "/1.0.0")
-}
-
-// DHTNamespace 参与私有 DHT 前缀派生的域分隔。
-const DHTNamespace = "lanet-private-dht-v1:"
-
-// DHTPrefixFor 由群组密钥（serverless.GroupKey 的派生值，已含渠道与网络密钥）
-// 派生私有 DHT 的协议前缀。
-//
-// kad-dht 会把前缀补全为 <prefix>/kad/1.0.0 作为其协议 ID。历史版本所有 lanet
-// 网络共用固定前缀 /lanet（= /lanet/kad/1.0.0），相当于全世界所有部署挤进
-// 同一张私有 DHT：A 网络节点要为 B 网络的路由/查询买单（路由表膨胀、替陌生人
-// 应答 FindProvider）。派生后每个网络一张独立 DHT，跨群流量归零。
-//
-// 派生值域安全：前缀经 CID 编码，必须落在合法多链接命名空间。这里统一以
-// "/lanet/" 为根再拼一段 8 位 hex 子标签，既与公共 DHT 的 /ipfs 隔离，
-// 也保证任意密钥都得到稳定、合法、可复现的前缀。
-//
-// 0.5.48 起本函数不再是默认取值：完全隔离的代价是「小群没人可查」——独立 DHT
-// 的路由表里只有本群那几台机器，唯一的种子一挂就无人可问，跨群冷启动极不可靠。
-// 现默认回到全网共享的固定前缀 /lanet（见 serverless.PrivateDHTPrefix），
-// 本函数保留给 serverless.Config.LegacyGroupDHT 过渡开关使用。
-func DHTPrefixFor(groupKey []byte) string {
-	h := sha256.Sum256(append([]byte(DHTNamespace), groupKey...))
-	return "/lanet/" + hex.EncodeToString(h[:4])
 }

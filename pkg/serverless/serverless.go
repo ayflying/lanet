@@ -157,13 +157,6 @@ type Config struct {
 	// 成员的 multiaddr 即可加速入网；填 DefaultBootstrap 会被识别为公共
 	// 引导（不作为私有种子）。公共网络下即公共 DHT 引导列表。
 	Bootstrap []string
-	// LegacyGroupDHT 过渡开关：私有 DHT 退回 0.5.34~0.5.47 的「按群密钥派生前缀」
-	// （protocol.DHTPrefixFor），即每个网络一张独立 DHT，只与本群老版本节点同网。
-	// 默认 false = 使用全网共享的固定前缀 /lanet（见 PrivateDHTPrefix），推荐值：
-	// 共享路由表让任何在线节点都能替彼此路由，跨群冷启动不再依赖单个种子，
-	// 孤立小群也不会因为「路由表里只有自己人」而整体失联。
-	// 仅在「必须靠 DHT 找到一批尚未升级的老版本节点」时临时置 true。
-	LegacyGroupDHT bool
 	// EnablePublicFallback 启用公共 DHT 兜底（默认关闭）。默认关闭的
 	// 原因：公共 DHT 是全公网共享网络，作为 server 节点要持续应答全网
 	// 随机查询（实测空载上行 ~4MB/分钟），且国内连 bootstrap.libp2p.io
@@ -492,9 +485,9 @@ func New(ctx context.Context, h host.Host, cfg Config) (*Discovery, error) {
 	d.initSeedRuntime(cfg)
 	// 控制面协议 ID：默认按群密钥派生（异群 multistream 协商即失败，
 	// 从传输层过滤跨群噪音）；LegacyProtocols 逃生开关退回历史固定 ID。
-	// 派生模式下保留固定 ID 作为「出向兜底」：同群混版本过渡期（对端还是
-	// 0.5.33 及以前的老版本）拨号时先试派生 ID，协商不上再试固定 ID，
-	// 已保存地址的好友关系不断；入向只注册派生 handler，不把门重新敞开。
+	// 派生模式下保留固定 ID 作为混版本过渡兼容（对端 ≤0.5.33 只认历史固定 ID）：
+	// 出向先试派生 ID、协商不上再试固定 ID；入向亦注册固定 ID handler 承接老→新握手，
+	// 安全性由载荷首步群指纹校验在审批门之前兜底（异群静默丢弃，零待审批污染）。
 	if cfg.LegacyProtocols {
 		d.protoInfo = ProtocolInfo
 		d.protoUnfriend = ProtocolUnfriend
@@ -525,13 +518,13 @@ func New(ctx context.Context, h host.Host, cfg Config) (*Discovery, error) {
 	for _, reason := range privSkipped {
 		d.logf("引导地址被忽略（不影响启动，修正 bootstrap 配置后重启生效）: %s", reason)
 	}
-	// 私有 DHT 前缀：默认用全网共享的固定 /lanet（见 privateDHTPrefix）。
-	privPrefix := privateDHTPrefix(cfg.LegacyGroupDHT, d.groupKey)
+	// 私有 DHT 使用全网共享的固定前缀 /lanet（0.5.48 起），隐私边界由
+	// providerKey 与 GroupProtoID 承担。
 	var derr error
 	priv, derr := kaddht.New(h,
 		kaddht.Mode(kaddht.ModeAutoServer),
 		kaddht.BootstrapPeers(privParsed...),
-		kaddht.ProtocolPrefix(libprotocol.ID(privPrefix)),
+		kaddht.ProtocolPrefix(libprotocol.ID(PrivateDHTPrefix)),
 	)
 	if derr != nil {
 		return nil, fmt.Errorf("serverless: init private dht: %w", derr)
@@ -555,26 +548,6 @@ func New(ctx context.Context, h host.Host, cfg Config) (*Discovery, error) {
 	}
 	ready = true
 	return d, nil
-}
-
-// privateDHTPrefix 选择私有 DHT 的协议前缀。
-//
-// 默认（legacyGroupDHT=false）用全网共享的固定前缀 /lanet —— 所有 lanet 节点
-// 共维护一张路由表，路由帮助不再局限在本群之内，孤立小群不会因为「路由表里
-// 只有自己人、唯一种子一挂就无人可查」而失联。隐私边界不在这里，而在 provider
-// key（RendezvousKey(群密钥)，见 providerKey）与控制面协议 ID（GroupProtoID）上：
-// 异群节点查不到你的 provider 记录、也协商不上私有协议，只是替你承担少量路由应答。
-//
-// legacyGroupDHT=true 是过渡开关，退回 0.5.34~0.5.47 的按群派生前缀
-// （protocol.DHTPrefixFor），即只与本群老版本节点同网。
-//
-// 注：LegacyProtocols（历史协议 ID 逃生开关）对应年代的 DHT 前缀本就是本固定值，
-// 因此无需再为它单独分支。
-func privateDHTPrefix(legacyGroupDHT bool, groupKey []byte) string {
-	if legacyGroupDHT {
-		return lproto.DHTPrefixFor(groupKey)
-	}
-	return PrivateDHTPrefix
 }
 
 // newPublicDHT 创建公共 IPFS DHT 实例（/ipfs 协议前缀）。

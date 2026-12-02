@@ -167,7 +167,10 @@ func SetAdvertiseSpec(spec string) {
 //   - "/ip4/1.2.3.4/tcp/4001"：完整 multiaddr，原样采用。
 //
 // 非法项跳过而不报错：这是运行期配置，一条写错不该让整个节点起不来。
-func parseAdvertiseSpec(spec string) []ma.Multiaddr {
+// parseAdvertiseItems 为 parseAdvertiseSpec（宽容）与 ValidateAdvertiseSpec（严格）
+// 提供统一解析与端口校验，并按展开后的总 multiaddr 条数（每个 IP:端口 派生 TCP+QUIC 两条）
+// 保持一致的 maxAdvertise 上限，避免保存校验通过但运行期被静默截断。
+func parseAdvertiseItems(spec string, strict bool) ([]ma.Multiaddr, error) {
 	var out []ma.Multiaddr
 	seen := 0
 	for _, raw := range strings.Split(spec, ",") {
@@ -175,72 +178,68 @@ func parseAdvertiseSpec(spec string) []ma.Multiaddr {
 		if item == "" {
 			continue
 		}
-		if seen >= maxAdvertise {
+		seen++
+		if strings.HasPrefix(item, "/") {
+			a, err := ma.NewMultiaddr(item)
+			if err != nil {
+				if strict {
+					return nil, fmt.Errorf("第 %d 项 %q 不是合法 multiaddr: %v", seen, item, err)
+				}
+				continue
+			}
+			out = append(out, a)
+		} else {
+			host, port, err := net.SplitHostPort(item)
+			if err != nil {
+				if strict {
+					return nil, fmt.Errorf("第 %d 项 %q 应为 IP:端口 形式（IPv6 用 [::1]:4001）", seen, item)
+				}
+				continue
+			}
+			ip, err := netip.ParseAddr(host)
+			if err != nil {
+				if strict {
+					return nil, fmt.Errorf("第 %d 项 %q 的 IP 非法: %v", seen, host, err)
+				}
+				continue
+			}
+			if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+				if strict {
+					return nil, fmt.Errorf("第 %d 项 %q 的端口非法", seen, item)
+				}
+				continue
+			}
+			out = append(out, hostPortAddrs(ip.Unmap(), port)...)
+		}
+		if !strict && len(out) >= maxAdvertise {
 			break
 		}
-		if strings.HasPrefix(item, "/") {
-			if a, err := ma.NewMultiaddr(item); err == nil {
-				out = append(out, a)
-				seen++
-			}
-			continue
-		}
-		host, port, err := net.SplitHostPort(item)
-		if err != nil {
-			continue
-		}
-		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
-			continue
-		}
-		ip, err := netip.ParseAddr(host)
-		if err != nil {
-			continue
-		}
-		ip = ip.Unmap()
-		out = append(out, hostPortAddrs(ip, port)...)
-		seen++
 	}
+	if strict {
+		if seen == 0 {
+			return nil, errors.New("对外地址不能为空（恢复自动获取请清空该字段）")
+		}
+		if len(out) > maxAdvertise {
+			return nil, fmt.Errorf("最多 %d 条通告地址（当前展开为 %d 条，每项 IP:端口 占 TCP/QUIC 两条）", maxAdvertise, len(out))
+		}
+		return out, nil
+	}
+	if len(out) > maxAdvertise {
+		out = out[:maxAdvertise]
+	}
+	return out, nil
+}
+
+func parseAdvertiseSpec(spec string) []ma.Multiaddr {
+	out, _ := parseAdvertiseItems(spec, false)
 	return out
 }
 
 // ValidateAdvertiseSpec 校验自定义对外地址配置：每一项都必须合法（IP:端口
-// 或完整 multiaddr），有非法项即报错。
-//
-// 与 parseAdvertiseSpec 的分工：解析侧（env / SDK Config）宽容——非法项跳过，
-// 一条写错不该让节点起不来；校验侧（控制台保存配置）严格——写进配置文件前
-// 就该拦住，静默丢弃会让用户以为配上了。
+// 或完整 multiaddr），展开后总条数不得超过 maxAdvertise，有非法项即报错。
 func ValidateAdvertiseSpec(spec string) error {
-	seen := 0
-	for _, raw := range strings.Split(spec, ",") {
-		item := strings.TrimSpace(raw)
-		if item == "" {
-			continue
-		}
-		seen++
-		if strings.HasPrefix(item, "/") {
-			if _, err := ma.NewMultiaddr(item); err != nil {
-				return fmt.Errorf("第 %d 项 %q 不是合法 multiaddr: %v", seen, item, err)
-			}
-			continue
-		}
-		host, port, err := net.SplitHostPort(item)
-		if err != nil {
-			return fmt.Errorf("第 %d 项 %q 应为 IP:端口 形式（IPv6 用 [::1]:4001）", seen, item)
-		}
-		if _, err := netip.ParseAddr(host); err != nil {
-			return fmt.Errorf("第 %d 项 %q 的 IP 非法: %v", seen, host, err)
-		}
-		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
-			return fmt.Errorf("第 %d 项 %q 的端口非法", seen, item)
-		}
-	}
-	if seen == 0 {
-		return errors.New("对外地址不能为空（恢复自动获取请清空该字段）")
-	}
-	if seen > maxAdvertise {
-		return fmt.Errorf("最多 %d 条地址（当前 %d 条）", maxAdvertise, seen)
-	}
-	return nil
+	_, err := parseAdvertiseItems(spec, true)
+	return err
 }
 
 // hostPortAddrs 由「IP + 端口」派生 TCP 与 QUIC 两个 multiaddr。

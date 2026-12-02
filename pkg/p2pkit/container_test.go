@@ -173,16 +173,20 @@ func TestMergeAddrsFirst(t *testing.T) {
 	}
 }
 
-// TestParseAdvertiseSpecMatchesValidateCount 回归验证：ValidateAdvertiseSpec 按输入条目数
-// 允许最多 8 项，parseAdvertiseSpec 展开 TCP+QUIC 后不得因总 multiaddr 数超 8 而静默丢弃第 5 项。
+// TestParseAdvertiseSpecMatchesValidateCount 回归验证：ValidateAdvertiseSpec 与 parseAdvertiseSpec
+// 共享同一套展开后 maxAdvertise=8 硬上限：4 条 IP:port（展开 8 条）通过且无截断，
+// 5 条 IP:port（展开 10 条）在校验阶段即被拦下，不会出现「校验通过但运行期静默丢弃第 5 项」。
 func TestParseAdvertiseSpecMatchesValidateCount(t *testing.T) {
-	spec := "203.0.113.1:4001,203.0.113.2:4001,203.0.113.3:4001,203.0.113.4:4001,203.0.113.5:4001"
-	if err := ValidateAdvertiseSpec(spec); err != nil {
-		t.Fatalf("5 条合法地址应通过校验: %v", err)
+	okSpec := "203.0.113.1:4001,203.0.113.2:4001,203.0.113.3:4001,203.0.113.4:4001"
+	if err := ValidateAdvertiseSpec(okSpec); err != nil {
+		t.Fatalf("4 条合法 IP:port（展开 8 条）应通过校验: %v", err)
 	}
-	got := parseAdvertiseSpec(spec)
-	if len(got) != 10 {
-		t.Fatalf("5 条 IP:port 应全部展开为 10 条 TCP+QUIC multiaddr，实际 %d: %v", len(got), got)
+	if got := parseAdvertiseSpec(okSpec); len(got) != maxAdvertise {
+		t.Fatalf("4 条 IP:port 应全部展开为 %d 条，实际 %d", maxAdvertise, len(got))
+	}
+	overSpec := okSpec + ",203.0.113.5:4001"
+	if err := ValidateAdvertiseSpec(overSpec); err == nil {
+		t.Fatal("5 条 IP:port（展开 10 条 > maxAdvertise=8）应在校验期拒绝")
 	}
 }
 
