@@ -5,7 +5,15 @@
 # 身份密钥写在 /data/node.key（建议挂卷持久化，保证虚拟 IP 恒定）。
 # =================================================================================
 
-FROM golang:1.25-alpine AS builder
+# ⚠️ builder 固定跑在构建机原生架构（--platform=$BUILDPLATFORM），
+# 再用 TARGETARCH 交叉编译目标架构二进制。
+#
+# 这是多架构构建耗时的大头：如果让 builder 跟着目标平台走（不写 --platform，
+# buildx 默认 $TARGETPLATFORM），linux/arm64 那一半会把整个 Go 编译放进 QEMU
+# 模拟里执行，libp2p 这种依赖树实测要 ~10 分钟。改成原生编译 + 交叉编译后
+# 同一份产物只需 1~2 分钟（CGO_ENABLED=0，纯 Go 交叉编译没有额外代价）。
+# 最终镜像阶段仍按目标架构拉取 base，但那只是一次 COPY，无模拟开销。
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
 
 WORKDIR /build
 
@@ -18,7 +26,18 @@ COPY . .
 # 版本号经 -ldflags 注入 main.version：P2P 自更新的版本比较、
 # 成员表版本列、控制台版本显示全部依赖它，缺失会导致节点互不识别版本。
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+# buildx 自动注入的构建平台变量：TARGETOS/TARGETARCH 是【目标镜像】平台。
+# 必须重新声明 ARG 才能在本阶段读到（预定义 ARG 只在声明后才进入作用域）。
+#
+# 这里刻意不给默认值：一旦写成 ARG TARGETARCH=amd64，BuildKit 注入的真值就被默认值
+# 覆盖，多架构构建会静默产出两份 amd64。非 buildx 的旧式构建读不到变量，用
+# ${TARGETARCH:-$(go env GOHOSTARCH)} 退化成「编给构建机自己的架构」，与改动前一致。
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 \
+    GOOS=${TARGETOS:-linux} \
+    GOARCH=${TARGETARCH:-$(go env GOHOSTARCH)} \
+    go build -trimpath \
     -ldflags "-s -w -X main.version=${VERSION}" \
     -o /out/pvn-node ./app/agent/cmd/pvn-node
 

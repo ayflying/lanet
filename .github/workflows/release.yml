@@ -44,8 +44,10 @@ jobs:
   stability:
     uses: ./.github/workflows/stability.yml
 
+  # 刻意不写 needs: stability —— 三个平台的交叉编译各只要 1 分钟左右，把它挂在
+  # 3.6 分钟的双平台回归后面等于纯串行等待。正确性关卡改由 release job 承担
+  # （它的 needs 里含 stability），稳定性红了一样不会发布任何东西。
   build:
-    needs: stability
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
     runs-on: ubuntu-latest
     strategy:
@@ -161,13 +163,16 @@ jobs:
   # 容易误解，所以把 android 这块集中放在 build 的步骤清单之后。
   # 万一以后改名字，先跑 actionlint —— 它会报出悬空的 needs 引用。
   # -------------------------------------------------------------------------------
-  # 容器镜像推送：复用同一份 stability 结果，不再在 docker.yml 重复跑双平台回归。
+  # 容器镜像推送：外层 stability 已用同一 commit 跑完，通过 stability_already_gated
+  # 把结果传下去，docker.yml 不再重复跑一遍双平台回归（过去会白跑 3.8 分钟）。
   docker:
     needs: stability
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/docker.yml
+    with:
+      stability_already_gated: true
     secrets: inherit
 
   android:
@@ -188,7 +193,9 @@ jobs:
     # 只有都到齐，sha256sums.txt 才是一次性写全的（软链到 Release 后用户可以
     # 拿它校验任何一个附件）。Android 构建失败则整个发行失败——这是有意的：
     # 一个缺 APK 的发行比一次红灯更难排查，用户会以为「这版没出安卓包」。
-    needs: [build, android]
+    # build 与 android 之外还要等 stability：build 已不再挂着稳定性关卡（为了并行提速），
+    # 所以「测试通过才发布」这条约束由这里兜住——stability 红则本 job 不启动，一个附件都不上传。
+    needs: [build, android, stability]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

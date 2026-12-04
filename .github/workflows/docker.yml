@@ -3,9 +3,10 @@
 # 同步推送到 ghcr.io/ayflying 与 docker.io/ayflying。
 #
 # 触发：
-#   - 被 release.yml 通过 workflow_call 统一调度（代码/VERSION/v* tag 只跑一次 stability）；
-#   - 仅修改 build/** 或 docker.yml 时独立触发；
-#   - 支持手动 workflow_dispatch。
+#   - 只被 release.yml 通过 workflow_call 调度（代码/VERSION/v* tag 走同一条发行链路，
+#     镜像与发行包始终出自同一个 commit、同一份 VERSION 标签）；
+#   - 支持手动 workflow_dispatch（改了 Dockerfile 想单独重建镜像时用）。
+#   刻意没有 push 触发：见下方 on 段的说明。
 # 标签策略：分支名 / 语义化版本 tag（v1.2.3 → 1.2.3, 1.2, 1）/ 根目录 VERSION
 # 文件内容（如 0.2.1）/ latest。改代码先改 VERSION 再提交，镜像即带版本号。
 # =================================================================================
@@ -13,13 +14,16 @@
 name: docker
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "build/**"
-      - ".github/workflows/docker.yml"
+  # 刻意不再监听 push：镜像一律作为 release.yml 的一环构建（同一 commit 已过 stability，
+  # 并带上同一份 VERSION 标签）。过去 "build/**" 的 push 会额外起一条独立的 docker 运行，
+  # 它与 release 调用的那次共用一个 concurrency 组、互相 cancel——既重复跑一遍多架构
+  # 构建，又可能把 release 正在推镜像的那次取消掉。需要单独重建镜像时用手动触发。
   workflow_dispatch:
   workflow_call:
+    inputs:
+      stability_already_gated:
+        type: boolean
+        default: false
 
 env:
   REGISTRY: ghcr.io
@@ -35,10 +39,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 被 release.yml 通过 workflow_call 调用时，外层已通过同一 commit 的 stability 门禁，
-  # 不重复跑双平台回归；仅独立触发（改 build/** 或手动 dispatch）时运行。
+  # 调用方（release.yml）已用同一 commit 跑过 stability 时传 stability_already_gated=true，
+  # 这里跳过，避免整条发行流水线把双平台回归跑两遍。
+  #
+  # ⚠️ 不要写成 if: github.event_name != 'workflow_call'。可复用工作流里的 github 上下文
+  # 属于【调用方】，被 release.yml 调用时 event_name 仍然是 push，那个条件恒为真——
+  # 实测 0.6.14 那条流水线里稳定性回归因此被白跑了第二次（多花 3.8 分钟，并把
+  # docker 的镜像构建整体推迟到第一批 stability 结束之后才开始）。
   stability:
-    if: github.event_name != 'workflow_call'
+    if: ${{ inputs.stability_already_gated != true }}
     uses: ./.github/workflows/stability.yml
   build:
     needs: stability
