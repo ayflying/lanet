@@ -99,14 +99,68 @@ type relayCandidate struct {
 	tier      int  // 0 = 种子，1 = 成员
 }
 
-// relayDirectConnection 只认可真实非受限直连，不能用 Connectedness 推断。
-func relayDirectConnection(netw network.Network, id peer.ID) bool {
+// relayDirectAddrs 返回当前到 id 的真实非受限直连远端地址（去重，保序）。
+//
+// 为什么要把当前已直连地址置顶到中继候选地址之前：
+// 历史 peerstore 里常残留中继节点旧的容器私网 IP（如 192.168.64.1），按静态
+// 可达性排序（RankPrivateIPv4 < RankPublicIPv4）它会排在公网 IP（43.136.124.167）
+// 前面；叠加上层每个中继只取 maxAddrs=2 条路径的截断，纯 IPv4 节点会拿到
+// 「1 条不可达 IPv6 + 1 条废弃私网 IPv4」，完美错过此刻正在直连的真实公网地址。
+// 优先使用已连通的远端地址，确保中继电路复用真实可达的承载链路。
+func relayDirectAddrs(netw network.Network, id peer.ID) []ma.Multiaddr {
+	if netw == nil {
+		return nil
+	}
+	var out []ma.Multiaddr
+	seen := make(map[string]bool)
 	for _, c := range netw.ConnsToPeer(id) {
-		if _, err := c.RemoteMultiaddr().ValueForProtocol(ma.P_CIRCUIT); err != nil && !c.Stat().Limited {
-			return true
+		if c.Stat().Limited {
+			continue
+		}
+		a := c.RemoteMultiaddr()
+		if a == nil {
+			continue
+		}
+		if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err == nil {
+			continue
+		}
+		if ip, ok := p2pkit.AddrIP(a); ok && (ip.IsLinkLocalUnicast() || ip.IsLoopback() || ip.IsUnspecified()) {
+			continue
+		}
+		key := a.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, a)
+	}
+	return out
+}
+
+// relayDirectConnection 只认可真实非受限直连，不能用 Connectedness 推断。
+// 保留对回环地址的直连识别，兼容同机与单测场景。
+func relayDirectConnection(netw network.Network, id peer.ID) bool {
+	if netw == nil {
+		return false
+	}
+	for _, c := range netw.ConnsToPeer(id) {
+		if !c.Stat().Limited {
+			if a := c.RemoteMultiaddr(); a != nil {
+				if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err != nil {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+// relayCandidateAddrs 汇总中继候选的可用承载地址：当前已直连的真实远端地址置顶，
+// 其余候选按可达性排序接在后面。
+func relayCandidateAddrs(netw network.Network, id peer.ID, known []ma.Multiaddr) ([]ma.Multiaddr, bool) {
+	direct := relayDirectAddrs(netw, id)
+	addrs := p2pkit.MergeAddrsFirst(direct, relayUsableAddrs(known))
+	return addrs, len(direct) > 0 || relayDirectConnection(netw, id)
 }
 
 // collectRelayCandidates 收集并排序中继候选（调用方需已持 d.mu 读锁或无并发写）。
@@ -129,13 +183,13 @@ func (d *Discovery) collectRelayCandidates(ctx context.Context, number int) []pe
 		if ai.ID == self || len(ai.Addrs) == 0 {
 			continue
 		}
-		addrs := relayUsableAddrs(ai.Addrs)
+		addrs, connected := relayCandidateAddrs(d.host.Network(), ai.ID, ai.Addrs)
 		if len(addrs) == 0 {
 			continue
 		}
 		candidates = append(candidates, relayCandidate{
 			id: ai.ID, peerID: ai.ID.String(), addrs: addrs,
-			connected: relayDirectConnection(d.host.Network(), ai.ID), hop: hop(ai.ID), tier: 0,
+			connected: connected, hop: hop(ai.ID), tier: 0,
 		})
 	}
 
@@ -148,13 +202,13 @@ func (d *Discovery) collectRelayCandidates(ctx context.Context, number int) []pe
 		if err != nil {
 			continue
 		}
-		addrs := relayUsableAddrs(store.Addrs(id))
+		addrs, connected := relayCandidateAddrs(d.host.Network(), id, store.Addrs(id))
 		if len(addrs) == 0 {
 			continue
 		}
 		candidates = append(candidates, relayCandidate{
 			id: id, peerID: m.PeerID, lastSeen: m.LastSeen, addrs: addrs,
-			connected: relayDirectConnection(d.host.Network(), id), hop: hop(id), tier: 1,
+			connected: connected, hop: hop(id), tier: 1,
 		})
 	}
 
@@ -165,13 +219,13 @@ func (d *Discovery) collectRelayCandidates(ctx context.Context, number int) []pe
 		if ai.ID == self || !hop(ai.ID) {
 			continue
 		}
-		addrs := relayUsableAddrs(ai.Addrs)
+		addrs, connected := relayCandidateAddrs(d.host.Network(), ai.ID, ai.Addrs)
 		if len(addrs) == 0 {
 			continue
 		}
 		candidates = append(candidates, relayCandidate{
 			id: ai.ID, peerID: ai.ID.String(), addrs: addrs,
-			connected: relayDirectConnection(d.host.Network(), ai.ID), hop: true, tier: 2,
+			connected: connected, hop: true, tier: 2,
 		})
 	}
 

@@ -175,3 +175,41 @@ func TestRelayCandidatesExcludeRevokedTrust(t *testing.T) {
 		t.Fatalf("trusted member lost: %v %v", got, err)
 	}
 }
+
+type fakeRelayConn struct {
+	network.Conn
+	remote  ma.Multiaddr
+	limited bool
+}
+
+func (c fakeRelayConn) RemoteMultiaddr() ma.Multiaddr { return c.remote }
+func (c fakeRelayConn) Stat() network.ConnStats {
+	return network.ConnStats{Stats: network.Stats{Limited: c.limited}}
+}
+
+type fakeRelayNetwork struct {
+	network.Network
+	conns []network.Conn
+}
+
+func (n fakeRelayNetwork) ConnsToPeer(peer.ID) []network.Conn { return n.conns }
+
+// TestRelayCandidateAddrsPrioritizesActiveDirectConn 确认已建立的真实直连远端地址
+// 会置顶于历史私网废地址之前，防止 maxAddrs=2 截断时把活跃公网承载地址挤掉。
+func TestRelayCandidateAddrsPrioritizesActiveDirectConn(t *testing.T) {
+	id := mustPeerID(t, testPeerA)
+	activePub := ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1")
+	stalePriv := ma.StringCast("/ip4/192.168.64.1/udp/2031/quic-v1")
+	pubV6 := ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1")
+	netw := fakeRelayNetwork{conns: []network.Conn{
+		fakeRelayConn{remote: ma.StringCast("/ip4/1.2.3.4/tcp/4001/p2p/" + testPeerB + "/p2p-circuit"), limited: true},
+		fakeRelayConn{remote: activePub, limited: false},
+	}}
+	addrs, connected := relayCandidateAddrs(netw, id, []ma.Multiaddr{pubV6, stalePriv, activePub})
+	if !connected {
+		t.Fatal("应识别到真实非受限直连")
+	}
+	if len(addrs) < 2 || addrs[0].String() != activePub.String() {
+		t.Fatalf("当前直连公网地址必须排第一位，实际: %v", addrs)
+	}
+}

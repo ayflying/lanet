@@ -21,6 +21,23 @@ const (
 	// 防止攻击者通过「建链 → 断连 → 重连」无限刷新并发与小时配额。
 	relayCircuitLease       = relayCircuitDuration + 3*time.Minute
 	relayAssistCircuitLease = relayGlobalAssistCircuitDuration + 15*time.Second
+
+	// 本群主池（RelayTierGroup，已通过同密钥双向挑战验组）连接与租约有界配额：
+	// 相比最初仅面向「偶发打洞」的极小值（单 Peer 4 租约 / 4 次/分 / 12 次/时），
+	// 纯 IPv6 节点无法与纯 IPv4 成员打洞，必须把所有跨协议栈成员的长期连接都经由
+	// 唯一双栈中继桥接；若单 Peer 上限仅 4，冷启动扫过几个离线好友就会把整整 13 分钟
+	// 租约打满，后续对全部在线成员返回 PERMISSION_DENIED(202)。
+	// 此处放宽本群内部配额以支撑单栈桥接，带宽/小时总流量/单电路流量仍由 RelayGuard
+	// 硬约束；跨群全域协助小池（RelayTierGlobalAssist）继续保持最严限额不变。
+	groupRelayMaxGlobalLeases      = 128
+	groupRelayMaxPeerLeases        = 16
+	groupRelayMaxIPLeases          = 32
+	groupRelayMaxGlobalConnectHour = 256
+	groupRelayMaxGlobalConnectMin  = 64
+	groupRelayMaxPeerConnectHour   = 64
+	groupRelayMaxPeerConnectMin    = 16
+	groupRelayMaxIPConnectHour     = 128
+	groupRelayMaxIPConnectMin      = 32
 )
 
 type relayAdmissionState struct {
@@ -286,7 +303,9 @@ func (a *relayAdmission) AllowConnect(src peer.ID, addr ma.Multiaddr, dest peer.
 		}
 	} else {
 		s, d, ip, ok := a.states(src, dest, relayIPKey(addr))
-		if !ok || len(a.global.leases) >= 64 || len(s.leases) >= 4 || len(d.leases) >= 4 || len(ip.leases) >= 8 {
+		if !ok || len(a.global.leases) >= groupRelayMaxGlobalLeases ||
+			len(s.leases) >= groupRelayMaxPeerLeases || len(d.leases) >= groupRelayMaxPeerLeases ||
+			len(ip.leases) >= groupRelayMaxIPLeases {
 			a.mu.Unlock()
 			return false
 		}
@@ -333,10 +352,10 @@ func (a *relayAdmission) admitConnect(src peer.ID, addr ma.Multiaddr, dest peer.
 	// Sliding windows, not resettable fixed buckets. Every attempt precharges
 	// the circuit allowance, with no early refund. Real byte rate and hourly
 	// volume are additionally enforced by RelayGuard on the bridged stream.
-	if len(a.global.connect) >= 128 || relayRecent(a.global.connect, now.Add(-time.Minute)) >= 32 ||
-		len(s.connect) >= 12 || len(d.connect) >= 12 ||
-		relayRecent(s.connect, now.Add(-time.Minute)) >= 4 || relayRecent(d.connect, now.Add(-time.Minute)) >= 4 ||
-		len(ip.connect) >= 32 || relayRecent(ip.connect, now.Add(-time.Minute)) >= 8 {
+	if len(a.global.connect) >= groupRelayMaxGlobalConnectHour || relayRecent(a.global.connect, now.Add(-time.Minute)) >= groupRelayMaxGlobalConnectMin ||
+		len(s.connect) >= groupRelayMaxPeerConnectHour || len(d.connect) >= groupRelayMaxPeerConnectHour ||
+		relayRecent(s.connect, now.Add(-time.Minute)) >= groupRelayMaxPeerConnectMin || relayRecent(d.connect, now.Add(-time.Minute)) >= groupRelayMaxPeerConnectMin ||
+		len(ip.connect) >= groupRelayMaxIPConnectHour || relayRecent(ip.connect, now.Add(-time.Minute)) >= groupRelayMaxIPConnectMin {
 		return false
 	}
 	for _, state := range []*relayAdmissionState{&a.global, s, d, ip} {

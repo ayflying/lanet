@@ -86,11 +86,11 @@ func TestRelayAdmissionConcurrentPeerAndIPLimits(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allowed := 0
-	for i := 0; i < 32; i++ {
+	for i := 0; i < groupRelayMaxIPLeases*2; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if a.AllowConnect(peer.ID(fmt.Sprint(i)), addr, peer.ID(fmt.Sprint(i+100))) {
+			if a.AllowConnect(peer.ID(fmt.Sprint(i)), addr, peer.ID(fmt.Sprint(i+1000))) {
 				mu.Lock()
 				allowed++
 				mu.Unlock()
@@ -98,8 +98,8 @@ func TestRelayAdmissionConcurrentPeerAndIPLimits(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	if allowed != 8 {
-		t.Fatalf("same-IP allowed %d, want 8", allowed)
+	if allowed != groupRelayMaxIPLeases {
+		t.Fatalf("same-IP allowed %d, want %d", allowed, groupRelayMaxIPLeases)
 	}
 }
 
@@ -108,8 +108,9 @@ func TestRelayAdmissionTrafficQuotaSurvivesReconnect(t *testing.T) {
 	a := newRelayAdmission(nil)
 	a.now = func() time.Time { return now }
 	addr := ma.StringCast("/ip4/127.0.0.1/tcp/1")
-	for batch := 0; batch < 3; batch++ {
-		for i := 0; i < 4; i++ {
+	batches := groupRelayMaxPeerConnectHour / groupRelayMaxPeerLeases
+	for batch := 0; batch < batches; batch++ {
+		for i := 0; i < groupRelayMaxPeerLeases; i++ {
 			if !a.AllowConnect("p", addr, "q") {
 				t.Fatalf("batch %d connect %d refused", batch, i)
 			}
@@ -129,12 +130,12 @@ func TestRelayAdmissionGlobalRotationBudget(t *testing.T) {
 	now := time.Now()
 	a := newRelayAdmission(nil)
 	a.now = func() time.Time { return now }
-	for i := 0; i < 128; i++ {
-		addr := ma.StringCast(fmt.Sprintf("/ip4/192.0.2.%d/tcp/1", i+1))
+	for i := 0; i < groupRelayMaxGlobalConnectHour; i++ {
+		addr := ma.StringCast(fmt.Sprintf("/ip4/192.0.%d.%d/tcp/1", i/250, i%250+1))
 		if !a.AllowConnect(peer.ID(fmt.Sprint(i)), addr, peer.ID(fmt.Sprint(i+1000))) {
 			t.Fatalf("connect %d", i)
 		}
-		if i%32 == 31 {
+		if i%groupRelayMaxGlobalConnectMin == groupRelayMaxGlobalConnectMin-1 {
 			now = now.Add(relayCircuitLease + time.Second)
 		}
 	}
