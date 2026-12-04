@@ -14,7 +14,36 @@ const relayReservationStateLimit = 64
 
 type relayReservationRecord struct {
 	retry, expires time.Time
+	connID         string
 	failures       uint8
+}
+
+// directConnID 返回当前到 id 的首条非受限直连连接 ID；无直连返回空串。
+func (d *Discovery) directConnID(id peer.ID) string {
+	if d.host == nil || d.host.Network() == nil {
+		return ""
+	}
+	for _, c := range d.host.Network().ConnsToPeer(id) {
+		if !c.IsClosed() && !c.Stat().Limited {
+			return c.ID()
+		}
+	}
+	return ""
+}
+
+// reservationConnAlive 检查上次预约时绑定的底层连接是否仍存活。
+// 若中继进程重启或底层连接已断开重建（connID 变化），中继内存里的预约已丢失，
+// 客户端必须立刻触发重新预约，不能等到 20 分钟 TTL 到期前才续租。
+func (d *Discovery) reservationConnAlive(id peer.ID, connID string) bool {
+	if connID == "" || d.host == nil || d.host.Network() == nil {
+		return true
+	}
+	for _, c := range d.host.Network().ConnsToPeer(id) {
+		if !c.IsClosed() && c.ID() == connID {
+			return true
+		}
+	}
+	return false
 }
 type relayReservationState struct {
 	mu      sync.Mutex
@@ -60,7 +89,7 @@ func (d *Discovery) reserveManaged(ctx context.Context, candidates []peer.AddrIn
 		// 五分钟证明过期后无法转发。握手单独限频/并发，不续租或扩预约。
 		d.queueControlMode(ai, false)
 		r, exists := state.records[ai.ID]
-		if now.Before(r.expires.Add(-2 * time.Minute)) {
+		if now.Before(r.expires.Add(-2*time.Minute)) && d.reservationConnAlive(ai.ID, r.connID) {
 			valid++
 			continue
 		}
@@ -75,12 +104,14 @@ func (d *Discovery) reserveManaged(ctx context.Context, candidates []peer.AddrIn
 		reservation, err := client.Reserve(cctx, d.host, ai)
 		cancel()
 		if err == nil {
-			r = relayReservationRecord{expires: reservation.Expiration}
+			r = relayReservationRecord{expires: reservation.Expiration, connID: d.directConnID(ai.ID)}
 			valid++
 		} else {
 			if r.failures < 4 {
 				r.failures++
 			}
+			r.expires = time.Time{}
+			r.connID = ""
 			r.retry = now.Add(time.Minute * time.Duration(1<<uint(r.failures-1)))
 		}
 		state.records[ai.ID] = r

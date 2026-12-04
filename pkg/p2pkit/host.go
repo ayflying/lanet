@@ -258,22 +258,41 @@ func isHarmfulUnderlayAddr(addr ma.Multiaddr) bool {
 }
 
 // PrunePeerstoreAddrs 清掉 peerstore 里「结构性有害」的地址（overlay /
-// circuit），返回清理条数；幂等，可在每轮发现时调用。
+// circuit），并在存量膨胀超过 maxUnderlayAddrsPerPeer（12 条）时按
+// CleanUnderlayAddrs 压回上限，返回清理条数；幂等，可在每轮发现或拨号前调用。
 //
-// 为什么必须主动清：peerstore 里的地址带 1 小时 TTL，但发现循环每轮都会把
-// 对端通告的地址重新写入，等价于永不过期。老版本节点仍在乱发地址，只有在
-// 写入侧持续清洗，存量脏地址才会收敛。
+// 为什么必须同时清存量膨胀：
+//   - peerstore 里的地址带 1 小时 TTL，发现循环与 libp2p Identify 会绕开
+//     addMember 持续把多网卡/Docker 网桥地址写进 peerstore；
+//   - 现网实测单节点（如多容器宿主机 fnos/sonow-common）会累积 60+ 条死地址，
+//     导致每次拨号与中继兜底并发爆表、触发 PeerDefault 出向连接限额。
 func PrunePeerstoreAddrs(ps peerstore.Peerstore, id peer.ID) int {
 	if ps == nil {
 		return 0
 	}
+	all := ps.Addrs(id)
 	removed := 0
-	for _, addr := range ps.Addrs(id) {
-		if !isHarmfulUnderlayAddr(addr) {
+	remaining := make([]ma.Multiaddr, 0, len(all))
+	for _, addr := range all {
+		if isHarmfulUnderlayAddr(addr) {
+			ps.SetAddr(id, addr, 0) // TTL=0 即删除
+			removed++
 			continue
 		}
-		ps.SetAddr(id, addr, 0) // TTL=0 即删除
-		removed++
+		remaining = append(remaining, addr)
+	}
+	if len(remaining) <= maxUnderlayAddrsPerPeer {
+		return removed
+	}
+	keep := make(map[string]bool, maxUnderlayAddrsPerPeer)
+	for _, addr := range CleanUnderlayAddrs(remaining) {
+		keep[addr.String()] = true
+	}
+	for _, addr := range remaining {
+		if !keep[addr.String()] {
+			ps.SetAddr(id, addr, 0)
+			removed++
+		}
 	}
 	return removed
 }

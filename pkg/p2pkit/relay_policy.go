@@ -15,12 +15,14 @@ const (
 )
 
 // relayResources 构造 Circuit Relay v2 资源上限（单条电路由配置决定，其余预约/槽位为固定硬上限）。
+// MaxCircuits 设为 32：纯 IPv6 / 单栈节点需经唯一双栈中继同时维持多条跨栈控制与隧道电路
+// （每个对端控制面+数据面最多占 2 条），此前写死 4 会让第 3~5 个成员直接触发 RESOURCE_LIMIT_EXCEEDED。
 func relayResources(cfg RelayLimitsConfig) relayv2.Resources {
 	norm := cfg.Normalize()
 	return relayv2.Resources{
 		Limit:           &relayv2.RelayLimit{Duration: relayCircuitDuration, Data: int64(norm.CircuitMB) << 20},
 		ReservationTTL:  20 * time.Minute,
-		MaxReservations: 128, MaxCircuits: 4, BufferSize: 2048,
+		MaxReservations: 128, MaxCircuits: 32, BufferSize: 2048,
 		MaxReservationsPerPeer: 1, MaxReservationsPerIP: 8, MaxReservationsPerASN: 32,
 	}
 }
@@ -47,16 +49,16 @@ func relayResourceManager(cfg RelayLimitsConfig) (network.ResourceManager, error
 	}
 	streams := maxConns * 4
 	inOutStreams := maxConns * 3
-	transientConns := maxConns / 4
-	if transientConns < 16 {
-		transientConns = 16
+	transientConns := maxConns / 2
+	if transientConns < 32 {
+		transientConns = 32
 	}
-	if transientConns > 64 {
-		transientConns = 64
+	if transientConns > 128 {
+		transientConns = 128
 	}
 	transientInOut := transientConns * 3 / 4
-	if transientInOut < 12 {
-		transientInOut = 12
+	if transientInOut < 24 {
+		transientInOut = 24
 	}
 
 	defaults := rcmgr.DefaultLimits
@@ -81,8 +83,11 @@ func relayResourceManager(cfg RelayLimitsConfig) (network.ResourceManager, error
 			FD:              rcmgr.LimitVal(transientConns),
 			Memory:          16 << 20,
 		},
-		PeerDefault: rcmgr.ResourceLimits{Conns: 8, ConnsInbound: 8, ConnsOutbound: 8,
-			Streams: 64, StreamsInbound: 48, StreamsOutbound: 48, FD: 8, Memory: 16 << 20},
+		// 单对端出向并发拨号（如纯 IPv6 节点拨多网卡 IPv4 对端）容易瞬时占满 8 条连接槽，
+		// 导致紧随其后的中继 circuit 拨号直接报 cannot reserve outbound connection；
+		// 放宽单对端出向/总连接至 32（仍远低于 System 上限），避免死直连地址饿死中继兜底。
+		PeerDefault: rcmgr.ResourceLimits{Conns: 32, ConnsInbound: 16, ConnsOutbound: 32,
+			Streams: 64, StreamsInbound: 48, StreamsOutbound: 48, FD: 32, Memory: 16 << 20},
 	}.Build(defaults.Scale(0, 0))
 	return rcmgr.NewResourceManager(rcmgr.NewFixedLimiter(limits))
 }

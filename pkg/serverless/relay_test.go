@@ -213,3 +213,23 @@ func TestRelayCandidateAddrsPrioritizesActiveDirectConn(t *testing.T) {
 		t.Fatalf("当前直连公网地址必须排第一位，实际: %v", addrs)
 	}
 }
+
+// TestOrderRelayCandidatesPrefersDualStack 验证在同为已直连 HOP 群成员时，
+// 兼具 IPv4 + IPv6 的双栈中继排在单栈节点之前，即使其 PeerID 字典序更靠后。
+func TestOrderRelayCandidatesPrefersDualStack(t *testing.T) {
+	idSingleA := mustPeerID(t, testPeerA)
+	idSingleB := mustPeerID(t, testPeerB)
+	idDualC := mustPeerID(t, testPeerC)
+	v4 := ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1")
+	v6 := ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1")
+
+	cands := []relayCandidate{
+		{id: idSingleA, peerID: testPeerA, addrs: []ma.Multiaddr{v4}, connected: true, hop: true, tier: 1},
+		{id: idSingleB, peerID: testPeerB, addrs: []ma.Multiaddr{v4}, connected: true, hop: true, tier: 1},
+		{id: idDualC, peerID: testPeerC, addrs: []ma.Multiaddr{v4, v6}, connected: true, hop: true, tier: 1},
+	}
+	got := orderRelayCandidates(cands, 2)
+	if len(got) != 2 || got[0].ID != idDualC {
+		t.Fatalf("双栈中继必须排第一位（不受字典序靠后影响），实际: %v", got)
+	}
+}

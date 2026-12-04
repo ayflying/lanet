@@ -6,8 +6,9 @@ import (
 	"time"
 
 	"github.com/ayflying/pvn/pkg/p2pkit"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
-	ma "github.com/multiformats/go-multiaddr"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 )
 
 const (
@@ -16,15 +17,14 @@ const (
 	memberDirectDialTimeout = 10 * time.Second
 	// memberRelayDialTimeout 中继兜底总预算（整段，不是每条路径）。经中继要
 	// 多跳 Relay 转发，RTT 天然高于直连（实测跨省中继单次可达数秒）。
-	memberRelayDialTimeout = 25 * time.Second
-	// memberRelayAttemptTimeout 单条中继路径的预算上限。整段预算再按剩余
-	// 路径数摊分取小值：没有它，4 个候选 × 2 条地址 × 25s 最坏能拖到 200s，
-	// 8 个调度 worker 会被少数死成员长期占满。
+	memberRelayDialTimeout = 30 * time.Second
+	// memberRelayAttemptTimeout 单个中继候选的预算上限。整段预算再按剩余
+	// 候选数摊分取小值：既能覆盖全部 10 个有界候选，又不让少数黑洞候选把整轮拖死。
 	memberRelayAttemptTimeout = 6 * time.Second
-	// memberRelayDialCandidates 一轮最多试几个中继候选：候选里可能混着
-	// 已失去预约的中继，试太多只会拖长单轮恢复周期。
-	memberRelayDialCandidates = 4
-	// memberRelayAddrsPerCandidate 同一个中继上最多试两条承载地址。
+	// memberRelayDialCandidates 一轮最多试几个中继候选：与预约池上限（relayCandidatesMax=10）
+	// 对齐，避免单栈成员因双栈中继 PeerID 字典序靠后（如排第 5）被永久截断。
+	memberRelayDialCandidates = relayCandidatesMax
+	// memberRelayAddrsPerCandidate 同一个中继上最多试两条承载地址（双栈按 v6/v4 交错）。
 	memberRelayAddrsPerCandidate = 2
 )
 
@@ -38,11 +38,13 @@ const (
 // netmap 路由，于是形成死锁：成员永远离线，中继兜底永远触发不了。
 //
 // 这里把中继路径改成拨号时现拼：用本机已有预约的中继候选 + 目标 PeerID
-// 组成 /p2p-circuit 路径，不往 peerstore 写任何 circuit 地址，
-// 因此不会重新引入「地址簿被 circuit 变体刷爆」的老问题。
+// 组成 /p2p-circuit 路径，尝试结束后立即清掉临时写入的 circuit 地址，
+// 避免 peerstore 被历史 circuit 变体刷爆。
 func (d *Discovery) connectMember(ctx context.Context, id peer.ID) error {
+	// 拨号前先压一遍膨胀的 peerstore，防止多网桥对端累积 60+ 条死地址撑爆出向限额。
+	p2pkit.PrunePeerstoreAddrs(d.host.Peerstore(), id)
 	directCtx, cancelDirect := context.WithTimeout(ctx, memberDirectDialTimeout)
-	directErr := d.host.Connect(directCtx, peer.AddrInfo{ID: id})
+	directErr := d.host.Connect(network.WithForceDirectDial(directCtx, "member direct dial"), peer.AddrInfo{ID: id})
 	cancelDirect()
 	if directErr == nil {
 		return nil
@@ -72,41 +74,71 @@ func (d *Discovery) connectMemberViaRelay(ctx context.Context, target peer.ID) e
 	return d.connectMemberViaCandidates(ctx, target, candidates)
 }
 
+type dialBackoffProvider interface {
+	Backoff() *swarm.DialBackoff
+}
+
+// clearPeerDialBackoff 清除目标节点的 swarm 拨号退避。
+// 中继节点重启后目标会短暂返回 NO_RESERVATION，导致该 circuit 地址落入最长 5 分钟的
+// swarm 退避表；进入新一轮中继兜底前清一次，避免恢复后长期被 dial backoff 挡住。
+func (d *Discovery) clearPeerDialBackoff(target peer.ID) {
+	if d.host == nil || d.host.Network() == nil {
+		return
+	}
+	if bp, ok := d.host.Network().(dialBackoffProvider); ok {
+		if b := bp.Backoff(); b != nil {
+			b.Clear(target)
+		}
+	}
+}
+
 // connectMemberViaCandidates 用给定的中继候选逐个尝试建立 circuit 连接。
 // 与候选来源解耦：候选既可以来自成员表（Candidates），也可以来自后续新增的
 // 其他可信来源；测试也能确定性地覆盖拨号逻辑，不受本机网卡形态影响。
 func (d *Discovery) connectMemberViaCandidates(ctx context.Context, target peer.ID, candidates []peer.AddrInfo) error {
+	// 压缩存量地址并清理退避，确保本轮 circuit 尝试不被死直连或旧退避饿死。
+	p2pkit.PrunePeerstoreAddrs(d.host.Peerstore(), target)
+	d.clearPeerDialBackoff(target)
+
 	var lastErr error
 	attempted := 0
-	for _, candidate := range candidates {
+	ps := d.host.Peerstore()
+	for i, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for _, addr := range p2pkit.CircuitAddrs(candidate, target, memberRelayAddrsPerCandidate) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			budget := memberRelayAttemptTimeout
-			if deadline, ok := ctx.Deadline(); ok {
-				// 只拿剩余时间的一半：给后续候选留出机会，避免前面的黑洞
-				// 中继把整段预算吃干。
-				if share := time.Until(deadline) / 2; share < budget {
-					budget = share
-				}
-			}
-			if budget <= 0 {
-				return ctx.Err()
-			}
-			attempted++
-			attemptCtx, cancel := context.WithTimeout(ctx, budget)
-			err := d.host.Connect(attemptCtx, peer.AddrInfo{ID: target, Addrs: []ma.Multiaddr{addr}})
-			cancel()
-			if err == nil {
-				d.logf("中继路径可用：经 %s 连到 %s", candidate.ID.ShortString(), target.ShortString())
-				return nil
-			}
-			lastErr = err
+		circuitAddrs := p2pkit.CircuitAddrs(candidate, target, memberRelayAddrsPerCandidate)
+		if len(circuitAddrs) == 0 {
+			continue
 		}
+		budget := memberRelayAttemptTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := len(candidates) - i
+			if remaining < 1 {
+				remaining = 1
+			}
+			// 按剩余候选数均分但不高于单候选上限：既保证后面候选有机会，也允许首候选及时成功。
+			if share := time.Until(deadline) / time.Duration(remaining); share < budget {
+				budget = share
+			}
+		}
+		if budget <= 0 {
+			return ctx.Err()
+		}
+		attempted += len(circuitAddrs)
+		// 同一候选的双栈（v6 + v4）路径并发尝试：纯 IPv6 节点走 v6 秒通、纯 IPv4 节点走 v4 秒通，
+		// 不必先在不可达协议族上白等超时；尝试结束后立刻撤销临时写入的 circuit 地址。
+		attemptCtx, cancel := context.WithTimeout(ctx, budget)
+		err := d.host.Connect(network.WithAllowLimitedConn(attemptCtx, "member relay fallback"), peer.AddrInfo{ID: target, Addrs: circuitAddrs})
+		cancel()
+		// BasicHost.Connect / Swarm.addrsForDial 可能以带或不带尾部 /p2p/<target> 两种形态写入
+		// 临时 circuit 地址；统一走 PrunePeerstoreAddrs 彻底清净，不给 peerstore 留残留。
+		p2pkit.PrunePeerstoreAddrs(ps, target)
+		if err == nil {
+			d.logf("中继路径可用：经 %s 连到 %s", candidate.ID.ShortString(), target.ShortString())
+			return nil
+		}
+		lastErr = err
 	}
 	if lastErr == nil {
 		return fmt.Errorf("中继候选都拼不出可用承载地址")

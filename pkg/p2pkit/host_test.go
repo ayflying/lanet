@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/host/peerstore/pstoremem"
 	ma "github.com/multiformats/go-multiaddr"
 )
 
@@ -105,6 +107,36 @@ func TestListenProtoHelpersAndFallback(t *testing.T) {
 	for _, a := range h.Network().ListenAddresses() {
 		if _, v4Err := a.ValueForProtocol(ma.P_IP4); v4Err == nil {
 			t.Fatalf("回退到纯 IPv6 后不应残留 IPv4 监听地址: %s", a)
+		}
+	}
+}
+
+// TestPrunePeerstoreAddrsCompactsBloatedPeer 验证多网桥节点写入几十条地址后，
+// PrunePeerstoreAddrs 会清掉 overlay/circuit 并将存量压回 maxUnderlayAddrsPerPeer 上限。
+func TestPrunePeerstoreAddrsCompactsBloatedPeer(t *testing.T) {
+	ps, err := pstoremem.NewPeerstore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.Close()
+	id := peer.ID("bloated-peer")
+	ps.AddAddr(id, ma.StringCast("/ip4/10.7.1.2/tcp/4001"), time.Hour)
+	ps.AddAddr(id, ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1"), time.Hour)
+	ps.AddAddr(id, ma.StringCast("/ip6/2402:4e00:c013:8a00::1/udp/4001/quic-v1"), time.Hour)
+	for i := 1; i <= 25; i++ {
+		ps.AddAddr(id, ma.StringCast(fmt.Sprintf("/ip4/10.200.%d.1/tcp/4001", i)), time.Hour)
+	}
+	removed := PrunePeerstoreAddrs(ps, id)
+	if removed == 0 {
+		t.Fatal("应清理有害地址与冗余网桥地址")
+	}
+	got := ps.Addrs(id)
+	if len(got) > maxUnderlayAddrsPerPeer {
+		t.Fatalf("压缩后地址数 %d 仍超过上限 %d", len(got), maxUnderlayAddrsPerPeer)
+	}
+	for _, a := range got {
+		if IsLanetOverlayAddr(a) || isCircuitAddr(a) {
+			t.Fatalf("清理后不应残留有害地址: %s", a)
 		}
 	}
 }

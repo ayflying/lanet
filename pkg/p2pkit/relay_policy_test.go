@@ -110,3 +110,12 @@ func testNodeRelayTransfer(t *testing.T, duration time.Duration) {
 	}
 	t.Logf("真实中继同连接双向传输通过，持续%s，初始每方向%d字节", time.Since(start).Round(time.Millisecond), 16*len(payload))
 }
+
+// TestRelayResourcesSupportCrossStackGroup 验证单栈节点经唯一双栈中继桥接多成员时的硬上限：
+// MaxCircuits 必须明显大于 4（否则第 3~5 个成员即被 RESOURCE_LIMIT_EXCEEDED 拒连）。
+func TestRelayResourcesSupportCrossStackGroup(t *testing.T) {
+	rc := relayResources(DefaultRelayLimitsConfig())
+	if rc.MaxCircuits < 16 {
+		t.Fatalf("MaxCircuits=%d 过小，会截断单栈节点经双栈中继的多成员桥接", rc.MaxCircuits)
+	}
+}

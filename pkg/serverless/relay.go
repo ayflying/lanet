@@ -96,7 +96,30 @@ type relayCandidate struct {
 	addrs     []ma.Multiaddr
 	connected bool
 	hop       bool // 已知支持中继服务；未知能力仍可作为兜底探测
+	dualStack bool // 同时具备可用 IPv4 与 IPv6 地址（可桥接纯 IPv6 ↔ 纯 IPv4）
 	tier      int  // 0 = 种子，1 = 成员
+}
+
+// hasDualStackAddrs 报告候选地址集合是否同时包含可用 IPv4 与 IPv6 地址。
+// 兼具双栈的中继既能服务同栈又能做 v6↔v4 桥接，在同级候选中应排在单栈节点之前，
+// 避免纯 IPv4 节点按 PeerID 字典序把双栈公网中继挤到截断位之后。
+func hasDualStackAddrs(addrs []ma.Multiaddr) bool {
+	var hasV4, hasV6 bool
+	for _, a := range addrs {
+		ip, ok := p2pkit.AddrIP(a)
+		if !ok || ip.IsLinkLocalUnicast() || ip.IsLoopback() || ip.IsUnspecified() {
+			continue
+		}
+		if ip.Is4() {
+			hasV4 = true
+		} else if ip.Is6() {
+			hasV6 = true
+		}
+		if hasV4 && hasV6 {
+			return true
+		}
+	}
+	return false
 }
 
 // relayDirectAddrs 返回当前到 id 的真实非受限直连远端地址（去重，保序）。
@@ -236,8 +259,8 @@ func (d *Discovery) collectRelayCandidates(ctx context.Context, number int) []pe
 // orderRelayCandidates 对候选做稳定排序、去重、截断，产出 peer.AddrInfo。
 //
 // 排序键（依次）：已知 HOP 能力 → 真实直连群成员 → 真实直连种子
-// → 其他已验证种子 → 其他成员 → 节点 ID。新鲜度只作准入门，不按每轮握手
-// 时间重排，避免同样可靠的候选因时间戳变化反复抖动。
+// → 双栈承载能力（同时有 IPv4+IPv6，可桥接单栈成员）→ 其他已验证种子 → 其他成员 → 节点 ID。
+// 新鲜度只作准入门，不按每轮握手时间重排，避免同样可靠的候选因时间戳变化反复抖动。
 //
 // 抽成独立纯函数的原因：真实 collectRelayCandidates 需要 libp2p host 才能跑，
 // 而排序/去重/截断才是最容易出错、也最值得回归保护的部分。
@@ -253,6 +276,10 @@ func orderRelayCandidates(candidates []relayCandidate, number int) []peer.AddrIn
 		}
 		if a.connected != b.connected {
 			return a.connected
+		}
+		aDual, bDual := a.dualStack || hasDualStackAddrs(a.addrs), b.dualStack || hasDualStackAddrs(b.addrs)
+		if aDual != bDual {
+			return aDual
 		}
 		if a.tier != b.tier {
 			return a.tier < b.tier

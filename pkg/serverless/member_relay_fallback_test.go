@@ -2,6 +2,7 @@ package serverless
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +155,43 @@ func TestConnectMemberViaRelayWithoutCandidates(t *testing.T) {
 	}
 	if err := d.connectMemberViaRelay(ctx, target); err == nil {
 		t.Fatal("没有中继候选时应返回错误")
+	}
+}
+
+// TestConnectMemberViaCandidatesCleansCircuitAndHandlesBloatedPeerstore 验证：
+// 当目标在 peerstore 里累积了大量失效地址（如多网桥容器宿主机）时，
+// 中继兜底仍能先压缩 peerstore、顺利经中继建连，且不在 peerstore 残留 /p2p-circuit 地址。
+func TestConnectMemberViaCandidatesCleansCircuitAndHandlesBloatedPeerstore(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	relayHost := testHost(t, true)
+	targetHost := testHost(t, false)
+	callerHost := testHost(t, false)
+
+	if err := (&Discovery{host: targetHost}).reserveManaged(ctx, []peer.AddrInfo{
+		{ID: relayHost.ID(), Addrs: relayHost.Addrs()},
+	}); err != nil {
+		t.Fatalf("目标预约中继失败: %v", err)
+	}
+
+	groupKey := GroupKey(ChannelSDK, "bloated-peerstore-relay")
+	_ = newMemberDialTestDiscovery(t, targetHost, groupKey, "bloated-target")
+	callerD := newMemberDialTestDiscovery(t, callerHost, groupKey, "bloated-caller")
+
+	// 往 peerstore 注入 24 条不可达地址，模拟多 Docker 网桥宿主机场景。
+	for i := 1; i <= 24; i++ {
+		addr := ma.StringCast(fmt.Sprintf("/ip4/10.200.%d.1/tcp/4001", i))
+		callerHost.Peerstore().AddAddr(targetHost.ID(), addr, time.Hour)
+	}
+
+	candidates := []peer.AddrInfo{{ID: relayHost.ID(), Addrs: relayHost.Addrs()}}
+	if err := callerD.connectMemberViaCandidates(ctx, targetHost.ID(), candidates); err != nil {
+		t.Fatalf("多失效地址场景下中继兜底失败: %v", err)
+	}
+	for _, a := range callerHost.Peerstore().Addrs(targetHost.ID()) {
+		if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err == nil {
+			t.Fatalf("中继兜底后 peerstore 不应残留 circuit 地址: %s", a)
+		}
 	}
 }
