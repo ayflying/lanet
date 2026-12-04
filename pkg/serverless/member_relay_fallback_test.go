@@ -9,6 +9,7 @@ import (
 
 	lproto "github.com/ayflying/pvn/pkg/protocol"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -192,6 +193,40 @@ func TestConnectMemberViaCandidatesCleansCircuitAndHandlesBloatedPeerstore(t *te
 	for _, a := range callerHost.Peerstore().Addrs(targetHost.ID()) {
 		if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err == nil {
 			t.Fatalf("中继兜底后 peerstore 不应残留 circuit 地址: %s", a)
+		}
+	}
+}
+
+type fakeOrderedConn struct {
+	network.Conn
+	id      string
+	dir     network.Direction
+	limited bool
+	closed  bool
+}
+
+func (c fakeOrderedConn) ID() string     { return c.id }
+func (c fakeOrderedConn) IsClosed() bool { return c.closed }
+func (c fakeOrderedConn) Stat() network.ConnStats {
+	return network.ConnStats{Stats: network.Stats{Direction: c.dir, Limited: c.limited}}
+}
+
+// TestOrderedInfoConnsPrefersDirectThenOutbound 验证 fetchInfo 连接排序：
+// 直连 > 本端出向中继 > 对端入向受限连接（避免老版本 privateConn 抢位导致 info 持续 Reset）。
+func TestOrderedInfoConnsPrefersDirectThenOutbound(t *testing.T) {
+	inLim := fakeOrderedConn{id: "in-lim", dir: network.DirInbound, limited: true}
+	outLim := fakeOrderedConn{id: "out-lim", dir: network.DirOutbound, limited: true}
+	direct := fakeOrderedConn{id: "direct", dir: network.DirInbound, limited: false}
+	closed := fakeOrderedConn{id: "closed", dir: network.DirOutbound, limited: false, closed: true}
+
+	got := orderedInfoConns([]network.Conn{inLim, closed, outLim, direct})
+	if len(got) != 3 {
+		t.Fatalf("应过滤已关闭连接并保留 3 条，实际 %d", len(got))
+	}
+	want := []string{"direct", "out-lim", "in-lim"}
+	for i, w := range want {
+		if got[i].ID() != w {
+			t.Fatalf("第 %d 条应为 %s，实际 %s", i, w, got[i].ID())
 		}
 	}
 }

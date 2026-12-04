@@ -127,9 +127,11 @@ func (d *Discovery) connectMemberViaCandidates(ctx context.Context, target peer.
 		}
 		attempted += len(circuitAddrs)
 		// 同一候选的双栈（v6 + v4）路径并发尝试：纯 IPv6 节点走 v6 秒通、纯 IPv4 节点走 v4 秒通，
-		// 不必先在不可达协议族上白等超时；尝试结束后立刻撤销临时写入的 circuit 地址。
+		// 不必先在不可达协议族上白等超时；不带 WithAllowLimitedConn，确保即便当前只存在
+		// 老版本对端发起的入向私有中继连接（会 Reset 入向 info 流），仍能真正拨出本端
+		// 独立的出向中继连接到对端 Swarm；尝试结束后立刻撤销临时写入的 circuit 地址。
 		attemptCtx, cancel := context.WithTimeout(ctx, budget)
-		err := d.host.Connect(network.WithAllowLimitedConn(attemptCtx, "member relay fallback"), peer.AddrInfo{ID: target, Addrs: circuitAddrs})
+		err := d.host.Connect(attemptCtx, peer.AddrInfo{ID: target, Addrs: circuitAddrs})
 		cancel()
 		// BasicHost.Connect / Swarm.addrsForDial 可能以带或不带尾部 /p2p/<target> 两种形态写入
 		// 临时 circuit 地址；统一走 PrunePeerstoreAddrs 彻底清净，不给 peerstore 留残留。

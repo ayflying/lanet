@@ -19,9 +19,12 @@ import (
 
 const (
 	controlCollabTimeout    = 4 * time.Second
-	controlCollabTTL        = 5 * time.Minute
+	// controlCollabTTL 同组挑战证明有效期（15 分钟，短于 20 分钟中继预约 TTL）：
+	// 原 5 分钟在并发槽被离线好友短暂占满时极易过期，导致双栈中继对在线同群成员
+	// 返回 PERMISSION_DENIED(202)。延长至 15 分钟并扩并发至 16，兼顾安全与稳态。
+	controlCollabTTL        = 15 * time.Minute
 	controlCollabCooldown   = 30 * time.Second
-	controlCollabConcurrent = 8
+	controlCollabConcurrent = 16
 	controlCollabCandidates = 512
 	controlCollabHints      = 32
 	controlCollabAddrs      = 4

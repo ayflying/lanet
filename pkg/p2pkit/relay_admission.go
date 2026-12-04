@@ -12,7 +12,7 @@ import (
 
 const (
 	relayAdmissionMaxPeers = 1024
-	relayAdmissionMaxIPs   = 256
+	relayAdmissionMaxIPs   = 1024
 	// 全域协助小池独立状态上限，绝不挤占本群主池额度。
 	relayAssistMaxPeers = 256
 	relayAssistMaxIPs   = 128
@@ -23,21 +23,21 @@ const (
 	relayAssistCircuitLease = relayGlobalAssistCircuitDuration + 15*time.Second
 
 	// 本群主池（RelayTierGroup，已通过同密钥双向挑战验组）连接与租约有界配额：
-	// 相比最初仅面向「偶发打洞」的极小值（单 Peer 4 租约 / 4 次/分 / 12 次/时），
-	// 纯 IPv6 节点无法与纯 IPv4 成员打洞，必须把所有跨协议栈成员的长期连接都经由
-	// 唯一双栈中继桥接；若单 Peer 上限仅 4，冷启动扫过几个离线好友就会把整整 13 分钟
-	// 租约打满，后续对全部在线成员返回 PERMISSION_DENIED(202)。
-	// 此处放宽本群内部配额以支撑单栈桥接，带宽/小时总流量/单电路流量仍由 RelayGuard
-	// 硬约束；跨群全域协助小池（RelayTierGlobalAssist）继续保持最严限额不变。
-	groupRelayMaxGlobalLeases      = 128
-	groupRelayMaxPeerLeases        = 16
-	groupRelayMaxIPLeases          = 32
-	groupRelayMaxGlobalConnectHour = 256
-	groupRelayMaxGlobalConnectMin  = 64
-	groupRelayMaxPeerConnectHour   = 64
-	groupRelayMaxPeerConnectMin    = 16
-	groupRelayMaxIPConnectHour     = 128
-	groupRelayMaxIPConnectMin      = 32
+	// 纯 IPv6 节点无法与纯 IPv4 成员打洞，必须把所有跨协议栈成员的长期连接及每 10 分钟
+	// 周期电路轮换都经由唯一双栈中继桥接；同时 go-libp2p 的 AllowConnect 在检查目标
+	// 是否持有预约（NO_RESERVATION）之前就会调用且不退还租约，若单 Peer 仅 16 租约 /
+	// 64 次/小时，10 人群里正常轮换加离线好友重试十几分钟就会把配额打满并自锁为
+	// PERMISSION_DENIED(202)。此处放宽本群内部连接频次与租约上限，真实带宽/小时总流量/
+	// 单电路字节仍由 RelayGuard 硬约束；跨群全域协助小池继续保持最严限额不变。
+	groupRelayMaxGlobalLeases      = 256
+	groupRelayMaxPeerLeases        = 64
+	groupRelayMaxIPLeases          = 128
+	groupRelayMaxGlobalConnectHour = 512
+	groupRelayMaxGlobalConnectMin  = 128
+	groupRelayMaxPeerConnectHour   = 256
+	groupRelayMaxPeerConnectMin    = 64
+	groupRelayMaxIPConnectHour     = 512
+	groupRelayMaxIPConnectMin      = 128
 )
 
 type relayAdmissionState struct {

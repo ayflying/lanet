@@ -4,14 +4,19 @@ package tunnel
 // relay transport. Swarm.DialPeer has no address-specific public API in v0.49;
 // it returns an old usable connection before dialing. TransportForDialing+Dial
 // is public, performs the circuit security/mux upgrade and resource accounting,
-// and avoids changing peerstore or closing control/DHT connections. These
-// private conns are not registered with swarm/identify; reject inbound streams
-// rather than accidentally exposing handlers without the host's middleware.
+// and avoids changing peerstore or closing control/DHT connections.
+//
+// 入向流处理（0.6.13 修复）：对端会把我们拨出的这条中继连接收进它自己的 Swarm，
+// 随后在其上发起成员保活握手（/lanet/.../info）或探测/隧道流。此前一刀切 Reset
+// 会让对端持续报 stream reset (code: 0x0)，满 10 分钟后触发成员回收并拆掉正常隧道。
+// 现在只放行 /lanet/ 与 /pvn/ 业务/控制协议并转发到宿主 Mux（保留完整群指纹、审批
+// 与限流中间件），其他 libp2p 内部协议（identify/hop/dht 等）一律继续拒绝。
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,7 +82,7 @@ func (c *privateConn) NewStream(ctx context.Context) (network.Stream, error) {
 		scope.Done()
 		return nil, err
 	}
-	s := &privateStream{MuxedStream: raw, conn: c, scope: scope, id: fmt.Sprintf("%s/s%d", c.id, privateSequence.Add(1)), at: time.Now()}
+	s := &privateStream{MuxedStream: raw, conn: c, scope: scope, id: fmt.Sprintf("%s/s%d", c.id, privateSequence.Add(1)), dir: network.DirOutbound, at: time.Now()}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -116,6 +121,7 @@ type privateStream struct {
 	scope network.StreamManagementScope
 	id    string
 	proto libprotocol.ID
+	dir   network.Direction
 	at    time.Time
 	once  sync.Once
 }
@@ -132,7 +138,11 @@ func (s *privateStream) SetProtocol(p libprotocol.ID) error {
 func (s *privateStream) Conn() network.Conn         { return s.conn }
 func (s *privateStream) Scope() network.StreamScope { return s.scope }
 func (s *privateStream) Stat() network.Stats {
-	return network.Stats{Direction: network.DirOutbound, Opened: s.at, Limited: true}
+	dir := s.dir
+	if dir == network.DirUnknown {
+		dir = network.DirOutbound
+	}
+	return network.Stats{Direction: dir, Opened: s.at, Limited: true}
 }
 func (s *privateStream) release() {
 	s.once.Do(func() { s.scope.Done(); s.conn.mu.Lock(); delete(s.conn.streams, s.id); s.conn.mu.Unlock() })
@@ -253,20 +263,91 @@ func (s *Service) dialRelayAddress(ctx context.Context, target peer.ID, addr ma.
 	s.owned.conns[peer.ID(c.id)] = c
 	s.owned.workers.Add(1)
 	s.owned.Unlock()
-	// One bounded goroutine per owned conn, not per request. This also services the
-	// remote host's identify attempt promptly by rejecting unsupported inbound use.
+	// 接收对端在复用此中继连接时发起的入向流：仅放行 /lanet/ 与 /pvn/ 协议并交由宿主 Mux
+	// 处理（继承全部群指纹、审批与限流门禁），其余 libp2p 内部协议直接 Reset。
 	go func() {
 		defer s.owned.workers.Done()
 		defer c.Close()
 		for {
-			st, err := cc.AcceptStream()
+			raw, err := cc.AcceptStream()
 			if err != nil {
 				return
 			}
-			_ = st.Reset()
+			s.dispatchPrivateInbound(c, raw)
 		}
 	}()
 	return c, nil
+}
+
+// allowedPrivateInboundProto 仅允许本项目的业务与控制协议经私有中继连接入向分发，
+// 防止未经过 Swarm 生命周期的 identify / relay hop / DHT 等底层协议暴露。
+func allowedPrivateInboundProto(proto libprotocol.ID) bool {
+	p := string(proto)
+	return strings.HasPrefix(p, "/lanet/") || strings.HasPrefix(p, "/pvn/")
+}
+
+// dispatchPrivateInbound 为私有中继连接上的单条入向流做资源记账、协议协商与白名单分发。
+func (s *Service) dispatchPrivateInbound(c *privateConn, raw network.MuxedStream) {
+	mux := s.self.Mux()
+	if mux == nil {
+		_ = raw.Reset()
+		return
+	}
+	c.mu.Lock()
+	if c.closed || len(c.streams)+c.pending >= maxStreamsPerPrivateConn {
+		c.mu.Unlock()
+		_ = raw.Reset()
+		return
+	}
+	c.pending++
+	c.mu.Unlock()
+
+	scope, err := c.rm.OpenStream(c.RemotePeer(), network.DirInbound)
+	if err != nil {
+		c.mu.Lock()
+		c.pending--
+		c.mu.Unlock()
+		_ = raw.Reset()
+		return
+	}
+	ps := &privateStream{
+		MuxedStream: raw,
+		conn:        c,
+		scope:       scope,
+		id:          fmt.Sprintf("%s/in%d", c.id, privateSequence.Add(1)),
+		dir:         network.DirInbound,
+		at:          time.Now(),
+	}
+	c.mu.Lock()
+	c.pending--
+	if c.closed {
+		c.mu.Unlock()
+		_ = raw.Reset()
+		scope.Done()
+		return
+	}
+	c.streams[ps.id] = ps
+	c.mu.Unlock()
+
+	s.owned.workers.Add(1)
+	go func() {
+		defer s.owned.workers.Done()
+		_ = ps.SetDeadline(time.Now().Add(5 * time.Second))
+		protoID, handler, err := mux.Negotiate(ps)
+		if err != nil || handler == nil || !allowedPrivateInboundProto(protoID) {
+			_ = ps.Reset()
+			return
+		}
+		if err := ps.SetDeadline(time.Time{}); err != nil {
+			_ = ps.Reset()
+			return
+		}
+		if err := ps.SetProtocol(protoID); err != nil {
+			_ = ps.Reset()
+			return
+		}
+		handler(protoID, ps)
+	}()
 }
 
 // Close releases tunnel-owned relay connections only. It is idempotent and never

@@ -52,6 +52,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	madns "github.com/multiformats/go-multiaddr-dns"
 	mh "github.com/multiformats/go-multihash"
+	multistream "github.com/multiformats/go-multistream"
 )
 
 // 公共 DHT 引导节点（libp2p 官方公共引导列表，dnsaddr 自动解析出节点列表）。
@@ -1431,8 +1432,22 @@ func (d *Discovery) connectAndIdentifyContext(ctx context.Context, id peer.ID) e
 	// 一个 ctx 会让握手只剩零头，表现为「刚连上就被流重置」，被误判成抖动
 	// 甚至不同群。
 	infoCtx, cancelInfo := context.WithTimeout(ctx, infoHandshakeTimeout)
-	defer cancelInfo()
 	info, err := d.fetchInfo(infoCtx, id)
+	cancelInfo()
+	// 兼容老版本（0.6.6~0.6.12）对端发起的入向私有中继连接（privateConn）：
+	// 对端会把入向 info 流全部 Reset(code 0x0)，导致仅有该入向 Limited 连接时
+	// 握手持续失败、10 分钟后触发成员回收。此处遇非跨群失败时主动补拨一条本端
+	// 出向中继连接（落在对端 Swarm 上）并重试一次握手。
+	if err != nil && !errors.Is(err, ErrGroupMismatch) && connectedness == network.Limited && !relayDirectConnection(d.host.Network(), id) {
+		relayCtx, cancelRelay := context.WithTimeout(ctx, memberRelayDialTimeout)
+		relayErr := d.connectMemberViaRelay(relayCtx, id)
+		cancelRelay()
+		if relayErr == nil {
+			retryCtx, cancelRetry := context.WithTimeout(ctx, infoHandshakeTimeout)
+			info, err = d.fetchInfo(retryCtx, id)
+			cancelRetry()
+		}
+	}
 	if err != nil {
 		// 跨群拒绝：对端静默关流的特征已在上游识别为 ErrGroupMismatch。
 		// 这是终局结论（不是抖动），把它从成员表摘掉，避免界面出现
@@ -1482,6 +1497,11 @@ func (d *Discovery) connectAndIdentifyContext(ctx context.Context, id peer.ID) e
 	}
 	// 确认同群即检查公共 DHT 退出（公共网络模式无私有 DHT，同样适用）。
 	d.maybeRetirePublicDHT()
+	// 已确认同群的活跃直连成员顺手排队一次控制证明刷新，防止 15m TTL 因 DHT 槽位
+	// 被离线节点占满而过期、引发中继 PERMISSION_DENIED(202)。
+	if relayDirectConnection(d.host.Network(), id) {
+		d.queueControlMode(peer.AddrInfo{ID: id, Addrs: d.host.Peerstore().Addrs(id)}, false)
+	}
 	d.mu.Lock()
 	var vaddrUpdated []string
 	if m := d.verifiedMemberLocked(id.String(), "revalidated"); m != nil {
@@ -1788,6 +1808,9 @@ func (d *Discovery) handleInfo(s network.Stream) {
 		_, _ = priv.RoutingTable().TryAddPeer(remote, false, false)
 	}
 	d.maybeRetirePublicDHT()
+	if relayDirectConnection(d.host.Network(), remote) {
+		d.queueControlMode(peer.AddrInfo{ID: remote, Addrs: d.host.Peerstore().Addrs(remote)}, false)
+	}
 	resp := infoPayload{
 		Name:        d.cfg.Name,
 		Group:       GroupFingerprint(d.groupKey),
@@ -1805,11 +1828,92 @@ func (d *Discovery) handleInfo(s network.Stream) {
 type connectRequestKey struct{}
 
 // fetchInfo 主动交换成员信息。
+// 当到对端存在多条连接（如直连 + 老版本对端发起的入向私有中继连接）时，
+// 按「直连优先 → 本端出向中继 → 对端入向中继」逐条尝试，避免单条会 Reset
+// 入向流的连接长期饿死成员保活（导致 10 分钟后误回收）。
 func (d *Discovery) fetchInfo(ctx context.Context, id peer.ID) (infoPayload, error) {
-	stream, err := d.host.NewStream(network.WithAllowLimitedConn(ctx, "member info over relay"), id, d.protoCandidates(d.protoInfo, d.protoInfoAlt)...)
-	if err != nil {
-		return infoPayload{}, err
+	protos := d.protoCandidates(d.protoInfo, d.protoInfoAlt)
+	var conns []network.Conn
+	if d.host != nil && d.host.Network() != nil {
+		conns = orderedInfoConns(d.host.Network().ConnsToPeer(id))
 	}
+	if len(conns) == 0 {
+		stream, err := d.host.NewStream(network.WithAllowLimitedConn(ctx, "member info over relay"), id, protos...)
+		if err != nil {
+			return infoPayload{}, err
+		}
+		return d.fetchInfoOnStream(ctx, id, stream)
+	}
+	var lastErr error
+	for _, conn := range conns {
+		if ctx.Err() != nil {
+			return infoPayload{}, ctx.Err()
+		}
+		stream, err := openInfoStreamOnConn(ctx, conn, protos)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		resp, err := d.fetchInfoOnStream(ctx, id, stream)
+		if err == nil || errors.Is(err, ErrGroupMismatch) {
+			return resp, err
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no healthy connection to %s", id.ShortString())
+	}
+	return infoPayload{}, lastErr
+}
+
+// orderedInfoConns 将到同一对端的活跃连接按 info 握手可靠性排序：
+// 非受限直连 > 本端出向连接（必落对端 Swarm）> 对端入向受限连接（老版本 privateConn 可能 Reset）。
+func orderedInfoConns(conns []network.Conn) []network.Conn {
+	var direct, outLimited, inLimited []network.Conn
+	for _, c := range conns {
+		if c == nil || c.IsClosed() {
+			continue
+		}
+		st := c.Stat()
+		switch {
+		case !st.Limited:
+			direct = append(direct, c)
+		case st.Direction == network.DirOutbound:
+			outLimited = append(outLimited, c)
+		default:
+			inLimited = append(inLimited, c)
+		}
+	}
+	out := make([]network.Conn, 0, len(direct)+len(outLimited)+len(inLimited))
+	out = append(out, direct...)
+	out = append(out, outLimited...)
+	out = append(out, inLimited...)
+	return out
+}
+
+// openInfoStreamOnConn 在指定连接上打开并显式协商 info 协议流。
+func openInfoStreamOnConn(ctx context.Context, conn network.Conn, protos []libprotocol.ID) (network.Stream, error) {
+	stream, err := conn.NewStream(network.WithAllowLimitedConn(ctx, "member info over relay"))
+	if err != nil {
+		return nil, err
+	}
+	_ = stream.SetDeadline(infoStreamDeadline(ctx))
+	stop := context.AfterFunc(ctx, func() { _ = stream.Reset() })
+	selected, err := multistream.SelectOneOf(protos, stream)
+	stop()
+	if err != nil {
+		_ = stream.Reset()
+		return nil, fmt.Errorf("failed to negotiate protocol: %w", err)
+	}
+	if err := stream.SetProtocol(selected); err != nil {
+		_ = stream.Reset()
+		return nil, err
+	}
+	return stream, nil
+}
+
+// fetchInfoOnStream 在已协商好协议的流上收发 infoPayload。
+func (d *Discovery) fetchInfoOnStream(ctx context.Context, id peer.ID, stream network.Stream) (infoPayload, error) {
 	// 真实流截止时间：携带更短 ctx 截止时取 ctx，否则用默认握手超时。
 	_ = stream.SetDeadline(infoStreamDeadline(ctx))
 	// 复用 bindControlIO（context.AfterFunc）监听取消并立即 Reset，避免手写监听 goroutine。
@@ -1833,13 +1937,13 @@ func (d *Discovery) fetchInfo(ctx context.Context, id peer.ID) (infoPayload, err
 		LocalIPs:       d.cfg.LocalIPs,
 		Members:        d.pexSnapshot(),
 	}
-	if err = json.NewEncoder(stream).Encode(req); err != nil {
+	if err := json.NewEncoder(stream).Encode(req); err != nil {
 		return infoPayload{}, err
 	}
 	_ = stream.CloseWrite()
 	var resp infoPayload
 	// 有界 JSON：截断到 64KiB，防止对端回超长响应占用流与内存。
-	if err = decodeControlJSON(stream, &resp); err != nil {
+	if err := decodeControlJSON(stream, &resp); err != nil {
 		// 对端在群指纹校验失败时按防泄漏设计静默关流（不回任何身份字节），
 		// 本端表现为协议已协商、但响应读到「干净 EOF」。把这一特征识别为
 		// 「跨群拒绝」，上抛可判定的 ErrGroupMismatch，避免把裸 EOF 抛给用户。

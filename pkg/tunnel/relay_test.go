@@ -141,3 +141,72 @@ func TestRelayFallbackRequiresTargetReservation(t *testing.T) {
 		t.Fatal("initiator reservation falsely proved target reachability")
 	}
 }
+
+// TestPrivateRelayConnDispatchesAllowedLanetInboundAndRejectsInternal 复现并验证 0.6.13 修复：
+// 发起方通过 privateConn 经中继连到目标后，目标会把这条入向连接收进自身 Swarm，
+// 随后反向在其上打开 /lanet/... 保活握手流；privateConn 必须通过宿主 Mux 正常分发
+// /lanet/ 与 /pvn/ 协议，同时继续拒绝非白名单协议（防止暴露 libp2p 内部处理器）。
+func TestPrivateRelayConnDispatchesAllowedLanetInboundAndRejectsInternal(t *testing.T) {
+	target := relayTestHost(t)
+	initiator := relayTestHost(t, libp2p.ConnectionGater(&directBlockedGate{target: target.ID()}))
+	hop := relayTestHost(t)
+	relay, err := relayv2.New(hop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+
+	const (
+		tunnelProto  = "/lanet/private-inbound-tunnel/1"
+		infoProto    = "/lanet/private-inbound-info/1"
+		blockedProto = "/custom/blocked-internal/1"
+	)
+	target.SetStreamHandler(tunnelProto, func(st network.Stream) {
+		defer st.Close()
+		_, _ = io.Copy(st, st)
+	})
+	initiator.SetStreamHandler(infoProto, func(st network.Stream) {
+		defer st.Close()
+		_, _ = st.Write([]byte("info-ok"))
+	})
+	initiator.SetStreamHandler(blockedProto, func(st network.Stream) {
+		defer st.Close()
+		_, _ = st.Write([]byte("should-not-pass"))
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ai := peer.AddrInfo{ID: hop.ID(), Addrs: hop.Addrs()}
+	if _, err := client.Reserve(ctx, target, ai); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(initiator, nil, &listRelaySource{peers: []peer.AddrInfo{ai}})
+	defer svc.Close()
+
+	st, err := svc.openViaRelay(ctx, target.ID(), tunnelProto)
+	if err != nil {
+		t.Fatalf("openViaRelay failed: %v", err)
+	}
+	defer st.Close()
+
+	// 此时 target 的 Swarm 上已收到 initiator 拨来的 privateConn，反向打开 /lanet/ 协议必须成功。
+	rev, err := target.NewStream(network.WithAllowLimitedConn(ctx, "reverse info"), initiator.ID(), infoProto)
+	if err != nil {
+		t.Fatalf("反向 /lanet/ 协议被 privateConn 误拒: %v", err)
+	}
+	defer rev.Close()
+	buf := make([]byte, len("info-ok"))
+	if _, err := io.ReadFull(rev, buf); err != nil || string(buf) != "info-ok" {
+		t.Fatalf("反向 /lanet/ 响应异常: %q err=%v", string(buf), err)
+	}
+
+	// 非 /lanet/、/pvn/ 协议必须继续被拒绝（Reset）。
+	if bad, err := target.NewStream(network.WithAllowLimitedConn(ctx, "blocked proto"), initiator.ID(), blockedProto); err == nil {
+		b := make([]byte, 16)
+		n, rerr := bad.Read(b)
+		_ = bad.Close()
+		if rerr == nil && n > 0 {
+			t.Fatalf("非白名单协议不应经 privateConn 放行: %q", string(b[:n]))
+		}
+	}
+}
