@@ -49,11 +49,14 @@ func ValidateSeedSpec(spec string) error {
 // 内置入口要消除的冷启动死角（见 pkg/serverless 的 dhtRound：地址簿为空时
 // 只 Provide 不 FindProviders）。
 //
-// 该地址是官方机群的公网入口，可用控制台「连接种子」覆盖；也可以用
-// -no-default-seed / LANET_NO_DEFAULT_SEED / 配置项 disable_default_seed
-// 彻底关闭（关闭后行为回到「只有私有 DHT + mDNS」）。多个地址用逗号分隔，
-// 逐个尝试，任一可用即可入网。
-const DefaultEntrySeed = "/ip4/101.37.28.111/udp/4001/quic-v1/p2p/12D3KooWR4qSqJtc5LCzfWrNqBQ8rmr35YrwQR159d9H6fxhRigF"
+// 该地址是官方机群的公网入口（同时覆盖 IPv4 与 IPv6 双栈：纯 IPv4、纯 IPv6
+// 及双栈设备均可零配置入网，且双栈入口可为单栈成员提供 v6↔v4 中继桥接）。
+// 可用控制台「连接种子」覆盖；也可以用 -no-default-seed / LANET_NO_DEFAULT_SEED /
+// 配置项 disable_default_seed 彻底关闭（关闭后行为回到「只有私有 DHT + mDNS」）。
+// 多个地址用逗号分隔，启动时并发尝试，任一可用即可入网。
+const DefaultEntrySeed = "/ip4/101.37.28.111/udp/4001/quic-v1/p2p/12D3KooWR4qSqJtc5LCzfWrNqBQ8rmr35YrwQR159d9H6fxhRigF," +
+	"/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1/p2p/12D3KooWD1RmFbKp7sEmmeRepvQnfpZcLRxQXXGabin21k5zm8Kf," +
+	"/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/tcp/4001/p2p/12D3KooWD1RmFbKp7sEmmeRepvQnfpZcLRxQXXGabin21k5zm8Kf"
 
 // SeedSource 描述本次运行实际采用的连接种子来源（供日志与测试断言）。
 type SeedSource string

@@ -87,6 +87,15 @@ func NewHost(ctx context.Context, spec HostSpec) (host.Host, error) {
 		libp2p.EnableRelay(),
 		libp2p.AddrsFactory(announceAddrs),
 		libp2p.ConnectionGater(lanetOverlayGater{}),
+		// 显式关闭 go-libp2p 默认的全局 UDP / IPv6 黑洞检测器：
+		// 该检测器面向公网大规模 IPFS 节点，默认统计最近 100 次拨号成功率（<5% 即封杀整条协议栈，
+		// 且并发拨号中胜出后被取消的同对端尝试也计为失败）。
+		// 在 lanet 这类小规模私有网络中，离线好友、轮换隐私 IPv6 与不可达 IPv4 地址会在启动几十秒内
+		// 触发误判：纯 IPv6 节点（拨不通 IPv4 UDP 和离线 IPv6）会直接把自身唯一的 IPv6/QUIC 协议栈
+		// 锁死为 black hole，双栈中继节点也会拒拨在线的纯 IPv6 成员（现网 fnos/yunloli-server 实证）。
+		// 拨号退避、超时与熔断已由上层 discoveryScheduler / probeBackoff / tunnel 精确管控，无需此全局封杀。
+		libp2p.UDPBlackHoleSuccessCounter(nil),
+		libp2p.IPv6BlackHoleSuccessCounter(nil),
 	}
 	if spec.Identity != nil {
 		options = append(options, libp2p.Identity(spec.Identity))
@@ -461,6 +470,54 @@ func EnsureRelayReservation(ctx context.Context, h host.Host, source autorelay.P
 	return fmt.Errorf("no relay reservation succeeded")
 }
 
+// NewHostWithListenFallback 创建 libp2p Host，并在单协议栈受限时做对称降级：
+//   - 若同时包含 IPv6 与非 IPv6 地址，先尝试去掉 IPv6（兼容禁 IPv6 宿主）；
+//   - 若仍失败且同时包含 IPv4 与非 IPv4 地址，再尝试去掉 IPv4（兼容纯 IPv6 宿主）。
+// 仅当全部回退都失败时上报首次错误，方便定位根因。logf 可为 nil。
+func NewHostWithListenFallback(ctx context.Context, spec HostSpec, logf func(string, ...any)) (host.Host, error) {
+	node, err := NewHost(ctx, spec)
+	if err == nil {
+		return node, nil
+	}
+	if HasIPv6Listen(spec.ListenAddrs) {
+		if v4Only := StripIPv6Listen(spec.ListenAddrs); len(v4Only) > 0 {
+			if logf != nil {
+				logf("IPv6 监听失败，回退为仅 IPv4 继续启动: %v", err)
+			}
+			fallback := spec
+			fallback.ListenAddrs = v4Only
+			if node2, err2 := NewHost(ctx, fallback); err2 == nil {
+				return node2, nil
+			}
+		}
+	}
+	if HasIPv4Listen(spec.ListenAddrs) {
+		if v6Only := StripIPv4Listen(spec.ListenAddrs); len(v6Only) > 0 {
+			if logf != nil {
+				logf("IPv4 监听失败，回退为仅 IPv6 继续启动: %v", err)
+			}
+			fallback := spec
+			fallback.ListenAddrs = v6Only
+			if node2, err2 := NewHost(ctx, fallback); err2 == nil {
+				return node2, nil
+			}
+		}
+	}
+	return nil, err
+}
+
+// IPv4ListenAvailable 探测本机能否监听 IPv4。
+// 与 IPv6ListenAvailable 对称：在禁用 IPv4 协议栈的纯 IPv6 主机或容器上，
+// 提前跳过 /ip4/0.0.0.0 绑定，避免启动即失败。
+func IPv4ListenAvailable() bool {
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
 // IPv6ListenAvailable 探测本机能否监听 IPv6。
 //
 // 用真实监听试探，而不是只查网卡上有没有 IPv6 地址：某些环境明明有 IPv6
@@ -476,11 +533,34 @@ func IPv6ListenAvailable() bool {
 	return true
 }
 
+// HasIPv4Listen 判断监听地址列表里是否含 IPv4 项。
+func HasIPv4Listen(addrs []string) bool {
+	return hasListenProto(addrs, ma.P_IP4)
+}
+
 // HasIPv6Listen 判断监听地址列表里是否含 IPv6 项。
 func HasIPv6Listen(addrs []string) bool {
+	return hasListenProto(addrs, ma.P_IP6)
+}
+
+// StripIPv4Listen 去掉监听地址里的 IPv4 项，保留其余项与原顺序。
+// 用途：纯 IPv6 环境 IPv4 监听失败时降级重试（宁可只跑 IPv6，也不能让节点起不来）。
+func StripIPv4Listen(addrs []string) []string {
+	return stripListenProto(addrs, ma.P_IP4)
+}
+
+// StripIPv6Listen 去掉监听地址里的 IPv6 项，保留其余项与原顺序。
+// 用途：IPv6 监听失败时降级重试（宁可只跑 IPv4，也不能让节点起不来）。
+func StripIPv6Listen(addrs []string) []string {
+	return stripListenProto(addrs, ma.P_IP6)
+}
+
+// hasListenProto 与 stripListenProto 统一按 multiaddr 协议号筛选监听地址，
+// 避免 IPv4 / IPv6 两套判断逻辑漂移。
+func hasListenProto(addrs []string, code int) bool {
 	for _, raw := range addrs {
 		if a, err := ma.NewMultiaddr(raw); err == nil {
-			if _, ipErr := a.ValueForProtocol(ma.P_IP6); ipErr == nil {
+			if _, ipErr := a.ValueForProtocol(code); ipErr == nil {
 				return true
 			}
 		}
@@ -488,13 +568,11 @@ func HasIPv6Listen(addrs []string) bool {
 	return false
 }
 
-// StripIPv6Listen 去掉监听地址里的 IPv6 项，保留其余项与原顺序。
-// 用途：IPv6 监听失败时降级重试（宁可只跑 IPv4，也不能让节点起不来）。
-func StripIPv6Listen(addrs []string) []string {
+func stripListenProto(addrs []string, code int) []string {
 	out := make([]string, 0, len(addrs))
 	for _, raw := range addrs {
 		if a, err := ma.NewMultiaddr(raw); err == nil {
-			if _, ipErr := a.ValueForProtocol(ma.P_IP6); ipErr == nil {
+			if _, ipErr := a.ValueForProtocol(code); ipErr == nil {
 				continue
 			}
 		}

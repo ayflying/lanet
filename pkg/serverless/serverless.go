@@ -518,6 +518,7 @@ func New(ctx context.Context, h host.Host, cfg Config) (*Discovery, error) {
 	for _, reason := range privSkipped {
 		d.logf("引导地址被忽略（不影响启动，修正 bootstrap 配置后重启生效）: %s", reason)
 	}
+	privParsed = mergeBootstrapPeers(privParsed)
 	// 私有 DHT 使用全网共享的固定前缀 /lanet（0.5.48 起），隐私边界由
 	// providerKey 与 GroupProtoID 承担。
 	var derr error
@@ -576,14 +577,27 @@ func (d *Discovery) Start(ctx context.Context) error {
 	}
 	d.protocolsStarted = true
 	d.protocolMu.Unlock()
-	for _, b := range parseBootstrapQuiet(ctx, d.cfg.Bootstrap) {
-		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := d.host.Connect(dialCtx, b); err != nil {
-			d.logf("引导节点连接失败（不影响运行）: %v", err)
-		} else {
-			d.logf("已连接引导节点 %s", b.ID.ShortString())
+	// 并发连接全部引导节点（同 PeerID 多地址先合并）：
+	// 默认入口同时包含 IPv4 与 IPv6 节点；若串行拨号，纯 IPv6 设备会在首条不可达的
+	// IPv4 入口上白白阻塞 10 秒超时才轮到 IPv6（纯 IPv4 亦然）。并发拨号让任一可达
+	// 协议栈在几十毫秒内完成首次接触。
+	bootstrapPeers := mergeBootstrapPeers(parseBootstrapQuiet(ctx, d.cfg.Bootstrap))
+	if len(bootstrapPeers) > 0 {
+		var bwg sync.WaitGroup
+		for _, b := range bootstrapPeers {
+			bwg.Add(1)
+			go func(target peer.AddrInfo) {
+				defer bwg.Done()
+				dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				if err := d.host.Connect(dialCtx, target); err != nil {
+					d.logf("引导节点连接失败（不影响运行）: %v", err)
+				} else {
+					d.logf("已连接引导节点 %s", target.ID.ShortString())
+				}
+			}(b)
 		}
-		cancel()
+		bwg.Wait()
 	}
 	if priv := d.dhtPrivate.Load(); priv != nil {
 		if err := priv.Bootstrap(ctx); err != nil {
@@ -2210,6 +2224,38 @@ func parseOneBootstrap(ctx context.Context, raw string) ([]peer.AddrInfo, error)
 
 func parseBootstrapQuiet(ctx context.Context, addrs []string) []peer.AddrInfo {
 	out, _ := parseBootstrap(ctx, addrs)
+	return out
+}
+
+// mergeBootstrapPeers 将同一 PeerID 的多条引导地址合并为单个 AddrInfo 并去重，
+// 保持首次出现顺序。避免同节点配了 TCP + QUIC 时在启动阶段重复建连与刷日志。
+func mergeBootstrapPeers(infos []peer.AddrInfo) []peer.AddrInfo {
+	if len(infos) <= 1 {
+		return infos
+	}
+	out := make([]peer.AddrInfo, 0, len(infos))
+	idxByID := make(map[peer.ID]int, len(infos))
+	seenAddr := make(map[peer.ID]map[string]bool, len(infos))
+	for _, ai := range infos {
+		idx, ok := idxByID[ai.ID]
+		if !ok {
+			idx = len(out)
+			idxByID[ai.ID] = idx
+			seenAddr[ai.ID] = make(map[string]bool, len(ai.Addrs))
+			out = append(out, peer.AddrInfo{ID: ai.ID})
+		}
+		for _, a := range ai.Addrs {
+			if a == nil {
+				continue
+			}
+			key := a.String()
+			if seenAddr[ai.ID][key] {
+				continue
+			}
+			seenAddr[ai.ID][key] = true
+			out[idx].Addrs = append(out[idx].Addrs, a)
+		}
+	}
 	return out
 }
 

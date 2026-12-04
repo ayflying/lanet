@@ -468,20 +468,7 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 		c.peerSource = peersource.NewClient(cfg.CTLURL)
 		spec.RelaySource = c.peerSource.AutoRelayPeerSource()
 	}
-	node, err := p2pkit.NewHost(c.rootCtx, spec)
-	if err != nil && p2pkit.HasIPv6Listen(spec.ListenAddrs) {
-		// IPv6 监听失败不应拖垮整个节点：摘掉 IPv6 项重试一次，成功则按
-		// 仅 IPv4 继续（记日志说明降级）。探测过「能监听」也可能因端口占用、
-		// 宿主策略变化而失败，这层兜底保证「加了 IPv6 支持」不会变成
-		// 「节点起不来」——这比多一条地址重要得多。
-		// 若降级后仍失败，则上报**首次**错误：它更可能指向真正的根因。
-		c.logf("IPv6 监听失败，回退为仅 IPv4 继续启动: %v", err)
-		fallback := spec
-		fallback.ListenAddrs = p2pkit.StripIPv6Listen(spec.ListenAddrs)
-		if node2, err2 := p2pkit.NewHost(c.rootCtx, fallback); err2 == nil {
-			node, err = node2, nil
-		}
-	}
+	node, err := p2pkit.NewHostWithListenFallback(c.rootCtx, spec, c.logf)
 	if err != nil {
 		return nil, fmt.Errorf("lanet: create host: %w", err)
 	}
@@ -503,7 +490,7 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 			}
 			c.protectTrustedPeersFromDB(c.rootCtx)
 		}
-		disc, err = serverless.New(c.rootCtx, node, serverless.Config{
+		discCfg := serverless.Config{
 			NetworkKey:             cfg.NetworkKey,
 			LegacyDefaultKey:       cfg.LegacyDefaultKey,
 			LegacyProtocols:        cfg.LegacyProtocols,
@@ -528,7 +515,15 @@ func New(ctx context.Context, cfg Config) (c *Client, err error) {
 			IsUnfriendedNotified:   c.isUnfriendedNotifiedPeer,
 			MarkUnfriendedNotified: c.markUnfriendedNotifiedPeer,
 			OnUnfriendReceived:     c.onUnfriendReceived,
-		})
+		}
+		disc, err = serverless.New(c.rootCtx, node, discCfg)
+		if err != nil && discCfg.EnableMDNS && strings.Contains(err.Error(), "start mdns") {
+			// 纯 IPv6 或禁用局域网组播的环境里 zeroconf 可能无法绑定 IPv4 组播口；
+			// 降级关闭 mDNS 继续入网，跨网 DHT 与种子发现不受影响。
+			c.logf("mDNS 局域网发现启动失败，已降级关闭 mDNS 继续启动: %v", err)
+			discCfg.EnableMDNS = false
+			disc, err = serverless.New(c.rootCtx, node, discCfg)
+		}
 		if err == nil {
 			groupRelayACL.discovery.Store(disc)
 			disc.OnDiscovered(c.persistVerifiedMember)
@@ -647,28 +642,36 @@ func (c *Client) memberRefs() []serverless.MemberRef {
 	return members
 }
 
-// defaultListenAddrs 默认监听地址：IPv4 上开 tcp + ws（浏览器可直连）+ quic，
-// 若本机支持监听 IPv6 再补一组 IPv6 监听。webrtc-direct 由 WebRTC 选项追加。
+// defaultListenAddrs 默认监听地址：分别探测本机 IPv4 / IPv6 监听能力，
+// 可用的协议栈都开齐 tcp + ws（浏览器可直连）+ quic；webrtc-direct 由 WebRTC 选项追加。
 //
-// 为什么要 IPv6：跨网场景下双方若都有公网 IPv6 即可直连，不需要 VPS 中继
-// 也不需要打洞——是成功率与延迟都最好的路径。此前只绑 /ip4/0.0.0.0，本机
-// 已拿到的公网 IPv6 完全没被利用（实测本机同时有 2408:824e::/32 段的公网
-// 地址，而分享出去的连接种子里一条 IPv6 都没有，跨网只能绕中继）。
-// 探测不支持（系统禁用 IPv6、容器网络限制等）则不加，保持仅 IPv4 的历史行为。
-//
-// 监听 /ip6/::/... 而非具体地址：libp2p 会把通配地址展开为本机所有 IPv6
-// 网卡地址，网卡变动（插网线、连 VPN）无需改配置。
+// 为什么要双向探测：
+//   - 双栈机器同时绑 /ip4/0.0.0.0 与 /ip6/::，跨网双方都有公网 IPv6 时可直连免中继；
+//   - 纯 IPv4 机器跳过 IPv6；
+//   - 禁用 IPv4 协议栈的纯 IPv6 机器跳过 IPv4，避免绑 0.0.0.0 失败导致节点起不来。
 func defaultListenAddrs() []string {
-	addrs := []string{
-		"/ip4/0.0.0.0/tcp/0",
-		"/ip4/0.0.0.0/tcp/0/ws",
-		"/ip4/0.0.0.0/udp/0/quic-v1",
+	var addrs []string
+	if p2pkit.IPv4ListenAvailable() {
+		addrs = append(addrs,
+			"/ip4/0.0.0.0/tcp/0",
+			"/ip4/0.0.0.0/tcp/0/ws",
+			"/ip4/0.0.0.0/udp/0/quic-v1",
+		)
 	}
 	if p2pkit.IPv6ListenAvailable() {
 		addrs = append(addrs,
 			"/ip6/::/tcp/0",
+			"/ip6/::/tcp/0/ws",
 			"/ip6/::/udp/0/quic-v1",
 		)
+	}
+	if len(addrs) == 0 {
+		// 极端情况下两项探测都失败，保留 IPv4 默认交给 NewHost 暴露明确错误。
+		addrs = []string{
+			"/ip4/0.0.0.0/tcp/0",
+			"/ip4/0.0.0.0/tcp/0/ws",
+			"/ip4/0.0.0.0/udp/0/quic-v1",
+		}
 	}
 	return addrs
 }
@@ -1171,17 +1174,23 @@ func (c *Client) startTUN(ctx context.Context) {
 			c.logf("TUN 网卡创建失败（自动降级为仅应用层，虚拟 IP 不支持 ping；Windows 需管理员权限运行）: %v", err)
 			return
 		}
-		if err = tundevice.ConfigureTUN(name, c.myIP, 24); err != nil {
-			_ = device.Close()
-			c.logf("TUN 网卡地址配置失败（自动降级为仅应用层）: %v", err)
-			return
+		v4Err := tundevice.ConfigureTUN(name, c.myIP, 24)
+		if v4Err != nil {
+			c.logf("TUN 网卡 IPv4 地址配置失败（将尝试仅 IPv6 TUN）: %v", v4Err)
 		}
+		var v6OK bool
 		if ipv6 := c.selfVirtualIPv6(); ipv6 != "" {
-			if err = tundevice.ConfigureTUNIPv6(name, ipv6); err != nil {
-				c.logf("TUN 网卡 IPv6 地址配置失败（IPv4 TUN 仍可用）: %v", err)
+			if v6Err := tundevice.ConfigureTUNIPv6(name, ipv6); v6Err != nil {
+				c.logf("TUN 网卡 IPv6 地址配置失败（IPv4 TUN 仍可用）: %v", v6Err)
 			} else {
+				v6OK = true
 				c.logf("TUN 网卡 IPv6 地址已配置：%s", ipv6)
 			}
+		}
+		if v4Err != nil && !v6OK {
+			_ = device.Close()
+			c.logf("TUN 网卡地址配置失败（自动降级为仅应用层）: %v", v4Err)
+			return
 		}
 	}
 	c.tunMu.Lock()

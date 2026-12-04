@@ -93,3 +93,52 @@ func TestCircuitAddrsRejectsSelfAndEmptyInput(t *testing.T) {
 		t.Fatalf("maxAddrs=0 应返回空: %v", got)
 	}
 }
+
+// 双栈中继候选即使把同协议族的 TCP+QUIC 都排在前面，maxAddrs=2 时也必须
+// 同时给 IPv4 和 IPv6 各留一个名额，否则纯 IPv6 或纯 IPv4 节点走不上桥接中继。
+func TestCircuitAddrsInterleavesIPv4AndIPv6(t *testing.T) {
+	relay, target, _ := circuitTestIDs(t)
+	cases := []struct {
+		name  string
+		addrs []ma.Multiaddr
+	}{
+		{
+			name: "IPv4 在前",
+			addrs: []ma.Multiaddr{
+				ma.StringCast("/ip4/43.136.124.167/tcp/4001"),
+				ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1"),
+				ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/tcp/4001"),
+				ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1"),
+			},
+		},
+		{
+			name: "IPv6 在前",
+			addrs: []ma.Multiaddr{
+				ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/tcp/4001"),
+				ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1"),
+				ma.StringCast("/ip4/43.136.124.167/tcp/4001"),
+				ma.StringCast("/ip4/43.136.124.167/udp/4001/quic-v1"),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CircuitAddrs(peer.AddrInfo{ID: relay, Addrs: tc.addrs}, target, 2)
+			if len(got) != 2 {
+				t.Fatalf("期望 2 条路径，实际 %d: %v", len(got), got)
+			}
+			var hasV4, hasV6 bool
+			for _, a := range got {
+				if _, err := a.ValueForProtocol(ma.P_IP4); err == nil {
+					hasV4 = true
+				}
+				if _, err := a.ValueForProtocol(ma.P_IP6); err == nil {
+					hasV6 = true
+				}
+			}
+			if !hasV4 || !hasV6 {
+				t.Fatalf("双栈中继 maxAddrs=2 必须同时含 IPv4 与 IPv6，实际: %v", got)
+			}
+		})
+	}
+}

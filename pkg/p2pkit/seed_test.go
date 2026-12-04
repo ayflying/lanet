@@ -77,8 +77,8 @@ func TestValidateSeedSpecMessages(t *testing.T) {
 	}
 }
 
-// TestDefaultEntrySeed 内置入口种子必须自身合法且身份明确：
-// 它是「留空也能入网」的唯一依靠，写错了所有未填种子的新节点都会静默孤立。
+// TestDefaultEntrySeed 内置入口种子必须自身合法、身份明确且覆盖 IPv4+IPv6 双栈：
+// 它是「留空也能入网」的唯一依靠，缺任一协议栈都会让对应单栈新节点静默孤立。
 func TestDefaultEntrySeed(t *testing.T) {
 	if strings.TrimSpace(DefaultEntrySeed) == "" {
 		t.Fatal("DefaultEntrySeed 为空：留空连接种子的节点将无法冷启动入网")
@@ -86,33 +86,48 @@ func TestDefaultEntrySeed(t *testing.T) {
 	if err := ValidateSeedSpec(DefaultEntrySeed); err != nil {
 		t.Fatalf("DefaultEntrySeed 自身不合法: %v", err)
 	}
-	if !strings.Contains(DefaultEntrySeed, "/p2p/"+testSeedPeerID) &&
-		!strings.Contains(DefaultEntrySeed, "/dnsaddr/") {
-		// 只作为兜底断言：真正的校验在下面（解析 + 节点 ID + 公网 + 固定端口）。
-		t.Logf("提示：内置入口指向的节点 ID 不是测试常量 %s（当前 %s）", testSeedPeerID, DefaultEntrySeed)
-	}
-	a, err := ma.NewMultiaddr(DefaultEntrySeed)
-	if err != nil {
-		t.Fatalf("DefaultEntrySeed 无法解析: %v", err)
-	}
-	rawID, err := a.ValueForProtocol(ma.P_P2P)
-	if err != nil {
-		t.Fatalf("DefaultEntrySeed 缺少 /p2p 组件: %v", err)
-	}
-	if _, err := peer.Decode(rawID); err != nil {
-		t.Fatalf("DefaultEntrySeed 的节点 ID 非法: %v", err)
-	}
-	// 入口必须落在公网且端口固定：局域网地址或随机端口都当不了别人的入口。
-	if _, err := a.ValueForProtocol(ma.P_UDP); err != nil {
-		if _, errTCP := a.ValueForProtocol(ma.P_TCP); errTCP != nil {
-			t.Fatalf("DefaultEntrySeed 缺少 tcp/udp 端口组件: %s", DefaultEntrySeed)
+	items := strings.Split(DefaultEntrySeed, ",")
+	var hasPublicIPv4, hasPublicIPv6 bool
+	for _, raw := range items {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			t.Fatalf("DefaultEntrySeed 包含空项: %q", DefaultEntrySeed)
+		}
+		a, err := ma.NewMultiaddr(item)
+		if err != nil {
+			t.Fatalf("DefaultEntrySeed 条目 %q 无法解析: %v", item, err)
+		}
+		rawID, err := a.ValueForProtocol(ma.P_P2P)
+		if err != nil {
+			t.Fatalf("DefaultEntrySeed 条目 %q 缺少 /p2p 组件: %v", item, err)
+		}
+		if _, err := peer.Decode(rawID); err != nil {
+			t.Fatalf("DefaultEntrySeed 条目 %q 的节点 ID 非法: %v", item, err)
+		}
+		// 入口必须落在公网且端口固定：局域网地址或随机端口都当不了别人的入口。
+		if _, err := a.ValueForProtocol(ma.P_UDP); err != nil {
+			if _, errTCP := a.ValueForProtocol(ma.P_TCP); errTCP != nil {
+				t.Fatalf("DefaultEntrySeed 条目 %q 缺少 tcp/udp 端口组件", item)
+			}
+		}
+		if ipStr, err := a.ValueForProtocol(ma.P_IP4); err == nil {
+			ip := net.ParseIP(ipStr)
+			if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() {
+				t.Fatalf("DefaultEntrySeed 的 IPv4 不是公网地址（%s）: %s", ipStr, item)
+			}
+			hasPublicIPv4 = true
+		}
+		if ipStr, err := a.ValueForProtocol(ma.P_IP6); err == nil {
+			ip := net.ParseIP(ipStr)
+			if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+				t.Fatalf("DefaultEntrySeed 的 IPv6 不是公网地址（%s）: %s", ipStr, item)
+			}
+			hasPublicIPv6 = true
 		}
 	}
-	if ipStr, err := a.ValueForProtocol(ma.P_IP4); err == nil {
-		ip := net.ParseIP(ipStr)
-		if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() {
-			t.Fatalf("DefaultEntrySeed 的 IP 不是公网地址（%s），无法作为入口: %s", ipStr, DefaultEntrySeed)
-		}
+	if !hasPublicIPv4 || !hasPublicIPv6 {
+		t.Fatalf("DefaultEntrySeed 必须同时包含公网 IPv4 与公网 IPv6 入口（ipv4=%v, ipv6=%v）: %s",
+			hasPublicIPv4, hasPublicIPv6, DefaultEntrySeed)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 // testHost 创建一个监听 loopback 随机端口的测试节点。
@@ -913,5 +914,36 @@ func TestLegacyDefaultKeyKeepsOldNetwork(t *testing.T) {
 	}
 	if string(d.GroupKey()) != string(GroupKey(ChannelOfficial, PublicNetworkKey)) {
 		t.Fatalf("LegacyDefaultKey 下群身份必须与历史派生完全一致（老网络零迁移）")
+	}
+}
+
+// TestMergeBootstrapPeers 合并同 PeerID 的多条引导地址并去重，保持首次出现顺序，
+// 避免双栈/多传输引导条目重复建连或串行拖慢启动。
+func TestMergeBootstrapPeers(t *testing.T) {
+	idA, err := peer.Decode("12D3KooWR4qSqJtc5LCzfWrNqBQ8rmr35YrwQR159d9H6fxhRigF")
+	if err != nil {
+		t.Fatalf("decode idA: %v", err)
+	}
+	idB, err := peer.Decode("12D3KooWD1RmFbKp7sEmmeRepvQnfpZcLRxQXXGabin21k5zm8Kf")
+	if err != nil {
+		t.Fatalf("decode idB: %v", err)
+	}
+	in := []peer.AddrInfo{
+		{ID: idA, Addrs: []ma.Multiaddr{ma.StringCast("/ip4/101.37.28.111/udp/4001/quic-v1")}},
+		{ID: idB, Addrs: []ma.Multiaddr{ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1")}},
+		{ID: idB, Addrs: []ma.Multiaddr{
+			ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/udp/4001/quic-v1"), // 重复：去重
+			ma.StringCast("/ip6/2402:4e00:c013:8a00:8a16:8bac:10e0:0/tcp/4001"),
+		}},
+	}
+	got := mergeBootstrapPeers(in)
+	if len(got) != 2 {
+		t.Fatalf("合并后节点数 = %d，期望 2: %+v", len(got), got)
+	}
+	if got[0].ID != idA || len(got[0].Addrs) != 1 {
+		t.Fatalf("首个节点异常: %+v", got[0])
+	}
+	if got[1].ID != idB || len(got[1].Addrs) != 2 {
+		t.Fatalf("第二个节点应合并去重为 2 条地址，实际: %+v", got[1])
 	}
 }

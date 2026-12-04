@@ -66,23 +66,23 @@ func (c *Client) startConsole() error {
 		return nil
 	}
 	base := c.cfg.ConsoleAddr
-	if base == "" {
+	isDefaultAddr := base == ""
+	if isDefaultAddr {
 		base = "127.0.0.1:8900"
 	}
 	hostPart, portPart, _ := net.SplitHostPort(base)
 	port, _ := strconv.Atoi(portPart)
-	var ln net.Listener
-	var lastErr error
-	for i := 0; i < 11; i++ {
-		p := port + i
-		ln, lastErr = net.Listen("tcp", net.JoinHostPort(hostPart, strconv.Itoa(p)))
-		if lastErr == nil {
-			break
+	ln, boundHost, lastErr := listenConsolePortRange(hostPart, port)
+	if lastErr != nil && (isDefaultAddr || hostPart == "127.0.0.1") {
+		// 禁用 IPv4 回环的纯 IPv6 环境回退到 [::1]，不让控制台拖垮节点启动。
+		if ln6, host6, err6 := listenConsolePortRange("::1", port); err6 == nil {
+			ln, boundHost, lastErr = ln6, host6, nil
 		}
 	}
 	if lastErr != nil {
 		return fmt.Errorf("lanet: 控制台监听失败（%s 起 11 个端口均被占用）: %w", base, lastErr)
 	}
+	hostPart = boundHost
 
 	// 设置了访问密码：生成随机会话令牌（内存保存，重启后需重新登录）。
 	if c.cfg.ConsolePassword != "" {
@@ -162,6 +162,19 @@ func (c *Client) startConsole() error {
 	c.logf("Web 控制台已启动：%s（%s）", c.consoleURL,
 		map[bool]string{true: "已启用访问密码", false: "无密码"}[c.sessionToken != ""])
 	return nil
+}
+
+// listenConsolePortRange 从 port 起连续尝试 11 个端口，返回首个绑定成功的 listener。
+func listenConsolePortRange(hostPart string, port int) (net.Listener, string, error) {
+	var lastErr error
+	for i := 0; i < 11; i++ {
+		ln, err := net.Listen("tcp", net.JoinHostPort(hostPart, strconv.Itoa(port+i)))
+		if err == nil {
+			return ln, hostPart, nil
+		}
+		lastErr = err
+	}
+	return nil, hostPart, lastErr
 }
 
 const sessionCookieName = "lanet_console_session"
