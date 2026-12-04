@@ -47,9 +47,16 @@ func (r *Router) InvalidatePath(target peer.ID, connID string) bool {
 // reportFlowFailure feeds back only an unexpected I/O failure of the current
 // live flow. EOF is a normal remote close; cancellation, local Reset and old
 // generation cleanup must never quarantine a healthy shared transport path.
+//
+// 远端 Reset（network.ErrReset）同样不算路径故障：它最常见的来源是中继电路
+// 到期、对端重启或对端主动拆流，这类事件说明「这条流结束了」，不说明「这条
+// 路径拨不通」。若把它记为路径失败，中继路径会被 backoff 隔离到 2 分钟，
+// 跨栈节点（唯一路径就是中继）在电路到期后要空等两分钟才能重连，表现为
+// 「刚还好的连接突然整个断掉又过一会儿才回来」。真正的不可达由拨号失败
+// （finishAttempt/recordFailure）单独计入退避，不会因此失去限流保护。
 func (r *Router) reportFlowFailure(flow *peerFlow, cause error) bool {
 	if r.tunnel == nil || cause == nil || errors.Is(cause, io.EOF) ||
-		errors.Is(cause, context.Canceled) {
+		errors.Is(cause, context.Canceled) || errors.Is(cause, network.ErrReset) {
 		return false
 	}
 	r.mu.Lock()

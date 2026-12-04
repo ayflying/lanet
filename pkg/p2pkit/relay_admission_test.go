@@ -103,44 +103,56 @@ func TestRelayAdmissionConcurrentPeerAndIPLimits(t *testing.T) {
 	}
 }
 
+// 并发租约（占位）必须按「中继侧最长电路时长 + 握手余量」保守保留：
+// 建链后立刻断连也不退还，所以反复重连与提前放弃都不能刷新额度，
+// 额度只有等租约窗口过去才回收。
+//
+// 注意时间推进单位：relayCircuitLease 派生自 relayCircuitDuration（0.6.13 起为 60 分钟），
+// 因此这里不能用「多批 × 租约」去逼近一小时窗口 —— 租约本身就可能长于一小时，
+// 那样每次推进都会把连接窗口一起推出去。此处直接以租约窗口为唯一尺度断言。
 func TestRelayAdmissionTrafficQuotaSurvivesReconnect(t *testing.T) {
 	now := time.Now()
 	a := newRelayAdmission(nil)
 	a.now = func() time.Time { return now }
 	addr := ma.StringCast("/ip4/127.0.0.1/tcp/1")
-	batches := groupRelayMaxPeerConnectHour / groupRelayMaxPeerLeases
-	for batch := 0; batch < batches; batch++ {
-		for i := 0; i < groupRelayMaxPeerLeases; i++ {
-			if !a.AllowConnect("p", addr, "q") {
-				t.Fatalf("batch %d connect %d refused", batch, i)
-			}
+	for i := 0; i < groupRelayMaxPeerLeases; i++ {
+		if !a.AllowConnect("p", addr, "q") {
+			t.Fatalf("connect %d refused", i)
 		}
-		now = now.Add(relayCircuitLease + time.Second)
 	}
+	// 立刻重连不得刷新并发额度：租约仍在占位。
 	if a.AllowConnect("p", addr, "q") {
-		t.Fatal("reconnect reset hourly budget")
+		t.Fatal("reconnect reset concurrent lease budget")
 	}
-	now = now.Add(time.Hour)
+	// 提前断连同样不退还：不推进时间就一直被拒。
+	if a.AllowConnect("p", addr, "q") {
+		t.Fatal("aborted circuit refunded its lease")
+	}
+	// 租约窗口过去后额度必须回收。
+	now = now.Add(relayCircuitLease + time.Second)
 	if !a.AllowConnect("p", addr, "q") {
-		t.Fatal("expired quota not reclaimed")
+		t.Fatal("expired lease not reclaimed")
 	}
 }
 
+// ID 轮换不能绕过全机小时连接预算。这里直接驱动 admitConnect（连接窗口），
+// 绕开 AllowConnect 的租约占位检查：租约上限（单 Peer 64）比小时连接配额
+// （256）更早触发，若走 AllowConnect 就只会测到租约、测不到小时配额。
+// 每次都用全新的来源/目标/来源 IP，并且每次只推进 1 秒：512 次共 512 秒仍在同一小时内，
+// 且任意滚动一分钟内的连接数远低于 groupRelayMaxGlobalConnectMin，从而只考察全局小时配额。
 func TestRelayAdmissionGlobalRotationBudget(t *testing.T) {
 	now := time.Now()
 	a := newRelayAdmission(nil)
 	a.now = func() time.Time { return now }
 	for i := 0; i < groupRelayMaxGlobalConnectHour; i++ {
 		addr := ma.StringCast(fmt.Sprintf("/ip4/192.0.%d.%d/tcp/1", i/250, i%250+1))
-		if !a.AllowConnect(peer.ID(fmt.Sprint(i)), addr, peer.ID(fmt.Sprint(i+1000))) {
+		src, dst := peer.ID(fmt.Sprint(i)), peer.ID(fmt.Sprint(i+1000))
+		if !a.admitConnect(src, addr, dst, RelayTierGroup) {
 			t.Fatalf("connect %d", i)
 		}
-		if i%groupRelayMaxGlobalConnectMin == groupRelayMaxGlobalConnectMin-1 {
-			now = now.Add(relayCircuitLease + time.Second)
-		}
+		now = now.Add(time.Second)
 	}
-	// Keep all admissions within an hour (4 * 13m), while leases age out.
-	if a.AllowConnect("new-src", ma.StringCast("/ip4/198.51.100.1/tcp/1"), "new-dst") {
+	if a.admitConnect("new-src", ma.StringCast("/ip4/198.51.100.1/tcp/1"), "new-dst", RelayTierGroup) {
 		t.Fatal("ID rotation bypassed global hourly quota")
 	}
 }
