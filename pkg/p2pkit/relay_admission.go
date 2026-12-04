@@ -190,10 +190,13 @@ func (a *relayAdmission) states(src, dest peer.ID, ip netip.Prefix) (*relayAdmis
 }
 
 func (a *relayAdmission) classifyMembership(check func() RelayTier) RelayTier {
+	if a.acl == nil {
+		return RelayTierGroup
+	}
 	a.mu.Lock()
 	now := a.now()
 	a.requests = keepRelayTimes(a.requests, now.Add(-time.Second))
-	if len(a.requests) >= 1024 || a.checking >= 16 {
+	if len(a.requests) >= 1024 || a.checking >= 64 {
 		a.mu.Unlock()
 		return RelayTierDeny
 	}
