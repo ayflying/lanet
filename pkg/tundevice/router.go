@@ -167,6 +167,9 @@ type peerFlow struct {
 	// writes 统计尚未完成的并发写，用于 reapIdle 避开在途写。
 	writes     atomic.Int32
 	lastActive atomic.Int64
+	// 仅用于本机发起的中转流，受 Router.mu 保护，换代后自动清零。
+	directSeen    time.Time
+	retryDirectAt time.Time
 }
 
 func (f *peerFlow) touch() { f.lastActive.Store(time.Now().UnixNano()) }
@@ -981,6 +984,12 @@ func newPeerFlow(stream network.Stream, target, initiator peer.ID, addrs []strin
 //
 // installed=false 表示 Router 已关闭或流数超限，调用方不要再使用该流。
 func (r *Router) installFlow(candidate *peerFlow) (kept *peerFlow, installed bool) {
+	return r.installFlowReplacing(candidate, nil)
+}
+
+// expected 仅用于本机发起的同代中转升级。对端接收新流后可能先关闭旧流，
+// 此时允许填入空位；若流表已有另一代，则迟到的回切结果不能参与仲裁。
+func (r *Router) installFlowReplacing(candidate, expected *peerFlow) (kept *peerFlow, installed bool) {
 	r.mu.Lock()
 	if r.closed || r.flows == nil {
 		r.mu.Unlock()
@@ -993,7 +1002,12 @@ func (r *Router) installFlow(candidate *peerFlow) (kept *peerFlow, installed boo
 		r.mu.Unlock()
 		return candidate, true
 	}
-	if existing != nil && !r.candidateWins(existing, candidate) {
+	if expected != nil && existing != nil && existing != expected {
+		r.mu.Unlock()
+		_ = candidate.stream.Close()
+		return nil, false
+	}
+	if existing != nil && expected == nil && !r.candidateWins(existing, candidate) {
 		// 败者也可能是别名更全的那一条（例如本机直连拨号时 NetMap 还没给出
 		// 对端的 IPv6，稍后到达的入向流才补齐），先把它知道的别名并入存活流再退场。
 		r.mergeAddrsLocked(existing, candidate.addrs)

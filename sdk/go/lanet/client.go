@@ -337,6 +337,7 @@ type Client struct {
 	ready         chan struct{}        // 构造完成后关闭，安全发布初始化字段
 
 	tunMu     sync.Mutex
+	recovery  directRecovery
 	tunDevice tundevice.Device  // TUN 虚拟网卡（cfg.Tun 且创建成功时非 nil）
 	tunRouter *tundevice.Router // TUN 数据面路由器（非 nil 时 Tunnel 协议已由 TUN 接管）
 
@@ -1337,6 +1338,7 @@ func (c *Client) Close() error {
 		if c.cancel != nil {
 			c.cancel()
 		}
+		c.recovery.stop()
 		// 2. TUN 虚拟网卡。
 		c.tunMu.Lock()
 		if c.tunDevice != nil {

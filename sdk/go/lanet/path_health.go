@@ -26,6 +26,22 @@ func (c *Client) ReportProbeResult(stream Stream, rtt time.Duration, probeErr er
 		isolated = c.tunnelSvc.ReportPathFailure(raw.Stream, probeErr)
 	} else {
 		isolated = c.tunnelSvc.ReportPathQuality(raw.Stream, tunnel.PathQuality{Degraded: rtt > 2*time.Second, RTT: rtt})
+		if !isolated && c.rootCtx != nil && c.rootCtx.Err() == nil {
+			id := raw.Stream.Conn().RemotePeer()
+			if raw.ViaRelay() && c.node != nil {
+				// 不占用探测工作线程，也不把直拨成功误报成业务已切回。
+				c.recovery.try(c.rootCtx, id, c.node.Connect)
+			} else if !raw.ViaRelay() && rtt <= 2*time.Second {
+				c.tunMu.Lock()
+				router := c.tunRouter
+				c.tunMu.Unlock()
+				if router != nil {
+					if ip := c.virtualIPByPeer(id.String()); ip != "" {
+						router.OnDirectProbe(c.rootCtx, ip)
+					}
+				}
+			}
+		}
 	}
 	if !isolated {
 		return

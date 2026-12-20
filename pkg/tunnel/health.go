@@ -158,6 +158,31 @@ func (s *Service) finishAttempt(id peer.ID, ok bool) {
 		st.next = now.Add(backoff(st.failures))
 	}
 }
+
+// 路径表满后允许 NAT 换端口产生新记录，但不逐出当前连接或尚在冷却的路径。
+// 只在实际写入时回收；只读筛选候选不能抹掉已有健康记录。调用方持有 s.mu。
+func (st *peerState) pathSlot(now time.Time, commit bool) bool {
+	if len(st.paths) < maxPeerPaths {
+		return true
+	}
+	var oldest *PathHealthRecord
+	for _, r := range st.paths {
+		if now.Before(r.RetryAfter) || (st.activeConn != "" && r.ConnID == st.activeConn) {
+			continue
+		}
+		if oldest == nil || r.Updated.Before(oldest.Updated) {
+			oldest = r
+		}
+	}
+	if oldest == nil {
+		return false
+	}
+	if commit {
+		delete(st.paths, oldest.Path)
+	}
+	return true
+}
+
 func (s *Service) pathBlocked(id peer.ID, key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -166,10 +191,10 @@ func (s *Service) pathBlocked(id peer.ID, key string) bool {
 		return len(s.retry.peers) >= maxPeerStates
 	}
 	r := st.paths[key]
-	if r == nil && len(st.paths) >= maxPeerPaths {
-		return true
+	if r == nil {
+		return !st.pathSlot(time.Now(), false)
 	}
-	return r != nil && time.Now().Before(r.RetryAfter)
+	return time.Now().Before(r.RetryAfter)
 }
 func (s *Service) recordFailure(id peer.ID, key string, cause error) bool {
 	if key == "" {
@@ -187,7 +212,7 @@ func (s *Service) recordFailureLocked(id peer.ID, key string, cause error) bool 
 	}
 	r := st.paths[key]
 	if r == nil {
-		if len(st.paths) >= maxPeerPaths {
+		if !st.pathSlot(now, true) {
 			st.failures++
 			st.next = now.Add(backoff(st.failures))
 			return true
@@ -246,20 +271,20 @@ func (s *Service) ReportPathQuality(stream network.Stream, sample PathQuality) b
 		s.mu.Unlock()
 		return true
 	}
-	r := st.paths[key]
-	if r == nil {
-		if len(st.paths) >= maxPeerPaths {
-			s.mu.Unlock()
-			return true
-		}
-		r = &PathHealthRecord{Path: key}
-		st.paths[key] = r
-	}
 	// New successful streams select the observation generation. Late probes
 	// from an old connection cannot quarantine its replacement.
 	if st.activeConn != "" && st.activeConn != stream.Conn().ID() {
 		s.mu.Unlock()
 		return false
+	}
+	r := st.paths[key]
+	if r == nil {
+		if !st.pathSlot(now, true) {
+			s.mu.Unlock()
+			return true
+		}
+		r = &PathHealthRecord{Path: key}
+		st.paths[key] = r
 	}
 	if r.ConnID != stream.Conn().ID() {
 		r.ConnID = stream.Conn().ID()

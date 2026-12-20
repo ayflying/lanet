@@ -198,11 +198,17 @@ func (s *Service) OpenStreamToVirtualIPProtocols(ctx context.Context, virtualIP 
 		s.mu.Unlock()
 	}()
 
-	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
-	defer cancel()
+	// 服从调用方更短的截止时间。复用、直拨和中继依次分摊剩余时间，
+	// 前一阶段快速返回时，未用完的预算留给后续阶段。
+	stages := 2
+	if s.relays != nil {
+		stages++
+	}
+	dialCtx, cancel := shareTimeout(ctx, stages, s.dialTimeout)
 	// Existing healthy conns bypass dial cooldown/rate. All stream attempts are
 	// still subject to the bounded flight/concurrency admission above.
 	stream, reuseErr := s.openStream(dialCtx, target, protos...)
+	cancel()
 	if reuseErr == nil {
 		viaRelay := hasCircuit(stream.Conn().RemoteMultiaddr())
 		s.markRelay(route.PeerID, viaRelay)
@@ -211,24 +217,34 @@ func (s *Service) OpenStreamToVirtualIPProtocols(ctx context.Context, virtualIP 
 	if protocolRejected(reuseErr) {
 		return nil, false, reuseErr
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if err := s.admitAttempt(target); err != nil {
 		return nil, false, err
 	}
 	success := false
-	defer func() { s.finishAttempt(target, success) }()
+	defer func() {
+		if success || ctx.Err() == nil {
+			s.finishAttempt(target, success)
+		}
+	}()
 	// ForceDirectDial is the documented escape from a stale relay conn; it does
 	// NOT close it. Relay fallback below uses exact authenticated transport Dial.
-	recoveryCtx, recoveryCancel := context.WithTimeout(ctx, s.dialTimeout)
+	recoveryCtx, recoveryCancel := shareTimeout(ctx, stages-1, s.dialTimeout)
 	defer recoveryCancel()
 	directErr := s.self.Connect(network.WithForceDirectDial(recoveryCtx, "tunnel direct recovery"), peer.AddrInfo{ID: target})
 	if directErr == nil {
-		stream, directErr = s.openStream(recoveryCtx, target, protos...)
+		stream, directErr = s.openExisting(recoveryCtx, target, true, protos...)
 		if directErr == nil {
 			success = true
 			via := hasCircuit(stream.Conn().RemoteMultiaddr())
 			s.markRelay(route.PeerID, via)
 			return stream, via, nil
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
 	}
 	stream, relayErr := s.openViaRelay(ctx, target, protos...)
 	if relayErr != nil {
@@ -241,8 +257,14 @@ func (s *Service) OpenStreamToVirtualIPProtocols(ctx context.Context, virtualIP 
 }
 
 func (s *Service) openStream(ctx context.Context, target peer.ID, protos ...libprotocol.ID) (network.Stream, error) {
-	conns := s.privateConnections(target)
-	conns = append(conns, s.self.Network().ConnsToPeer(target)...)
+	return s.openExisting(ctx, target, false, protos...)
+}
+
+func (s *Service) openExisting(ctx context.Context, target peer.ID, directOnly bool, protos ...libprotocol.ID) (network.Stream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conns := s.reusableConnections(target, directOnly)
 	var lastErr error
 	for i, c := range conns {
 		if err := ctx.Err(); err != nil {
@@ -251,14 +273,7 @@ func (s *Service) openStream(ctx context.Context, target peer.ID, protos ...libp
 		if c.IsClosed() || s.pathBlocked(target, pathKey(c)) {
 			continue
 		}
-		budget := 3 * time.Second
-		if deadline, ok := ctx.Deadline(); ok {
-			share := time.Until(deadline) / time.Duration(len(conns)-i)
-			if share < budget {
-				budget = share
-			}
-		}
-		pathCtx, cancel := context.WithTimeout(ctx, budget)
+		pathCtx, cancel := shareTimeout(ctx, len(conns)-i, 3*time.Second)
 		st, err := negotiateOnConn(pathCtx, c, protos...)
 		cancel()
 		// Parent expiration is not evidence against this or any later conn.
@@ -310,22 +325,23 @@ func (s *Service) openViaRelay(ctx context.Context, target peer.ID, protos ...li
 	}
 	start := state.relayCursor % len(candidates)
 	s.mu.Unlock()
-	var lastErr error
+	// 先筛出本轮实际能尝试的中继，不能用全部候选（包括无效地址和冷却项）分摊预算。
+	type relayAttempt struct {
+		key   string
+		addrs []ma.Multiaddr
+		next  int
+	}
+	var attempts []relayAttempt
 	seen := make(map[peer.ID]bool)
-	attempted := 0
-	for i := 0; i < len(candidates) && attempted < 3; i++ {
+	for i := 0; i < len(candidates) && len(attempts) < 3; i++ {
 		index := (start + i) % len(candidates)
 		candidate := candidates[index]
-		s.mu.Lock()
-		state.relayCursor = (index + 1) % len(candidates)
-		s.mu.Unlock()
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if candidate.ID == target || candidate.ID == s.self.ID() || seen[candidate.ID] || len(candidate.Addrs) == 0 {
 			continue
 		}
-		seen[candidate.ID] = true
 		// The TARGET must hold a reservation on this relay. Reserving only the
 		// initiator does not help and can reject relays that already serve the target.
 		// Attempt the actual circuit, and switch candidates on NO_RESERVATION etc.
@@ -336,36 +352,44 @@ func (s *Service) openViaRelay(ctx context.Context, target peer.ID, protos ...li
 		if len(circuitAddrs) == 0 {
 			continue
 		}
-		// Share the remaining overall deadline so two black-holed seeds cannot
-		// consume all the time intended for reachable members further down the list.
-		budget := 3 * time.Second
-		if deadline, ok := ctx.Deadline(); ok {
-			share := time.Until(deadline) / time.Duration(len(candidates)-i)
-			if share < budget {
-				budget = share
-			}
-		}
 		key := addressKey(circuitAddrs[0])
 		if s.pathBlocked(target, key) {
 			continue
 		}
-		attempted++
-		connectCtx, cancel := context.WithTimeout(ctx, budget)
+		seen[candidate.ID] = true
+		attempts = append(attempts, relayAttempt{key, circuitAddrs, (index + 1) % len(candidates)})
+	}
+	var lastErr error
+	for i, attempt := range attempts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		state.relayCursor = attempt.next
+		s.mu.Unlock()
+		connectCtx, cancel := shareTimeout(ctx, len(attempts)-i, 3*time.Second)
 		var stream network.Stream
-		for _, addr := range circuitAddrs {
+		for j, addr := range attempt.addrs {
+			if connectCtx.Err() != nil {
+				lastErr = connectCtx.Err()
+				break
+			}
 			// Each actual relay dial consumes global attempt budget as well as
 			// the outer per-peer recovery admission. Limits survive fast errors.
 			if err := s.admitAttempt(target); err != nil {
 				lastErr = err
 				break
 			}
-			conn, dialErr := s.dialRelayAddress(connectCtx, target, addr)
+			addrCtx, stop := shareTimeout(connectCtx, len(attempt.addrs)-j, 3*time.Second)
+			conn, dialErr := s.dialRelayAddress(addrCtx, target, addr)
 			if dialErr != nil {
+				stop()
 				lastErr = dialErr
 				continue
 			}
-			stream, lastErr = negotiateOnConn(connectCtx, conn, protos...)
-			if lastErr == nil && pathKey(stream.Conn()) == key {
+			stream, lastErr = negotiateOnConn(addrCtx, conn, protos...)
+			stop()
+			if lastErr == nil && pathKey(stream.Conn()) == attempt.key {
 				break
 			}
 			if stream != nil {
@@ -377,11 +401,14 @@ func (s *Service) openViaRelay(ctx context.Context, target peer.ID, protos ...li
 		}
 		cancel()
 		if stream == nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if lastErr == nil {
 				lastErr = fmt.Errorf("relay path validation failed")
 			}
-			if !protocolRejected(lastErr) {
-				s.recordFailure(target, key, lastErr)
+			if !protocolRejected(lastErr) && !errors.Is(lastErr, ErrRetryLimited) && !errors.Is(lastErr, context.Canceled) {
+				s.recordFailure(target, attempt.key, lastErr)
 			}
 			continue
 		}
