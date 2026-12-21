@@ -31,22 +31,22 @@ func TestProbeLogLogsStateChanges(t *testing.T) {
 	defer restore()
 
 	// 首次 OK：记录。
-	p.report("a", "10.7.0.1", "direct", true, 10*time.Millisecond, nil)
+	p.report("a", "10.7.0.1", "direct", true, 10*time.Millisecond, nil, 3*time.Second)
 	// 同状态重复：静默。
-	p.report("a", "10.7.0.1", "direct", true, 12*time.Millisecond, nil)
-	p.report("a", "10.7.0.1", "direct", true, 12*time.Millisecond, nil)
+	p.report("a", "10.7.0.1", "direct", true, 12*time.Millisecond, nil, 3*time.Second)
+	p.report("a", "10.7.0.1", "direct", true, 12*time.Millisecond, nil, 3*time.Second)
 	// 路径变化 direct→relay：记录。
-	p.report("a", "10.7.0.1", "relay", true, 50*time.Millisecond, nil)
+	p.report("a", "10.7.0.1", "relay", true, 50*time.Millisecond, nil, 3*time.Second)
 	// OK→FAIL：记录。
-	p.report("a", "10.7.0.1", "", false, 0, errors.New("dial failed"))
+	p.report("a", "10.7.0.1", "", false, 0, errors.New("dial failed"), 3*time.Second)
 	// 持续 FAIL：静默。
-	p.report("a", "10.7.0.1", "", false, 0, errors.New("dial failed"))
+	p.report("a", "10.7.0.1", "", false, 0, errors.New("dial failed"), 3*time.Second)
 
 	out := buf.String()
 	if got := strings.Count(out, "[probe]"); got != 3 {
 		t.Fatalf("期望 3 条日志，实际 %d:\n%s", got, out)
 	}
-	if !strings.Contains(out, "OK a(10.7.0.1) via=direct rtt=10ms") ||
+	if !strings.Contains(out, "OK a(10.7.0.1) via=direct rtt=10ms dial=3s") ||
 		!strings.Contains(out, "via=relay rtt=50ms") ||
 		!strings.Contains(out, "FAIL a(10.7.0.1): dial failed") {
 		t.Fatalf("日志内容不符合预期:\n%s", out)
@@ -58,14 +58,14 @@ func TestProbeLogHeartbeat(t *testing.T) {
 	buf, restore := captureProbeLog(t)
 	defer restore()
 
-	p.report("b", "10.7.0.2", "relay", true, 20*time.Millisecond, nil)
-	p.report("b", "10.7.0.2", "relay", true, 21*time.Millisecond, nil) // 静默
+	p.report("b", "10.7.0.2", "relay", true, 20*time.Millisecond, nil, 3*time.Second)
+	p.report("b", "10.7.0.2", "relay", true, 21*time.Millisecond, nil, 3*time.Second) // 静默
 	// 人为把上次输出时间拨回 11 分钟前，触发心跳。
 	p.mu.Lock()
 	st := p.state["10.7.0.2"]
 	st.lastLog = time.Now().Add(-11 * time.Minute)
 	p.mu.Unlock()
-	p.report("b", "10.7.0.2", "relay", true, 22*time.Millisecond, nil)
+	p.report("b", "10.7.0.2", "relay", true, 22*time.Millisecond, nil, 3*time.Second)
 
 	out := buf.String()
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -82,8 +82,8 @@ func TestProbeLogRetain(t *testing.T) {
 	buf, restore := captureProbeLog(t)
 	defer restore()
 
-	p.report("c", "10.7.0.3", "direct", true, 5*time.Millisecond, nil)
-	p.report("d", "10.7.0.4", "direct", true, 5*time.Millisecond, nil)
+	p.report("c", "10.7.0.3", "direct", true, 5*time.Millisecond, nil, 3*time.Second)
+	p.report("d", "10.7.0.4", "direct", true, 5*time.Millisecond, nil, 3*time.Second)
 	p.retain([]netmapclient.Member{{VirtualIP: "10.7.0.3"}})
 	if _, ok := p.state["10.7.0.3"]; !ok {
 		t.Fatal("存活成员的状态不应被清理")

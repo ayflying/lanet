@@ -119,6 +119,40 @@ func TestRelayFallbackBlockedDirectAndSwitchCandidates(t *testing.T) {
 	}
 }
 
+func TestRelayProtocolRejectionKeepsConnectionForOtherProtocols(t *testing.T) {
+	target, hop := relayTestHost(t), relayTestHost(t)
+	initiator := relayTestHost(t, libp2p.ConnectionGater(&directBlockedGate{target: target.ID()}))
+	relay, err := relayv2.New(hop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ai := peer.AddrInfo{ID: hop.ID(), Addrs: hop.Addrs()}
+	if _, err := client.Reserve(ctx, target, ai); err != nil {
+		t.Fatal(err)
+	}
+	const supported libprotocol.ID = "/lanet/test/supported/1"
+	target.SetStreamHandler(supported, func(st network.Stream) { _ = st.Close() })
+	source := &listRelaySource{peers: []peer.AddrInfo{ai}}
+	s := New(initiator, &fakeNetmap{routes: []netmapclient.Route{{VirtualIP: "10.7.0.2", PeerID: target.ID().String()}}}, source)
+	defer s.Close()
+	_, _, err = s.OpenStreamToVirtualIPProtocol(ctx, "10.7.0.2", "/lanet/test/unsupported/1")
+	if !protocolRejected(err) || s.retry.peers[target.ID()].failures != 0 {
+		t.Fatalf("unexpected protocol error or cooldown: %v, state=%+v", err, s.retry.peers[target.ID()])
+	}
+	source.peers = nil // 仅能复用刚才建好的连接
+	st, viaRelay, err := s.OpenStreamToVirtualIPProtocol(ctx, "10.7.0.2", supported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if !viaRelay {
+		t.Fatal("expected relay reuse")
+	}
+}
+
 func TestRelayFallbackRequiresTargetReservation(t *testing.T) {
 	target := relayTestHost(t)
 	initiator := relayTestHost(t, libp2p.ConnectionGater(&directBlockedGate{target: target.ID()}))

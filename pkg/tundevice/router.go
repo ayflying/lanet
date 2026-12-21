@@ -893,7 +893,11 @@ func (r *Router) writeDevice(bufs [][]byte, offset int) error {
 // 本机拨出的流只写不读）；入向流由 ServeInboundStreamAliases 启动。两条路径
 // 共用这里的 CAS：仲裁留下的 kept 流不会被二次启动读循环。
 func (r *Router) ensurePump(flow *peerFlow) {
-	if !flow.pumped.CompareAndSwap(false, true) {
+	// 入向 handler 不属于 workers。注册与 Close 置 closed 必须互斥，
+	// 否则 installFlow 后迟到的 Add 可能与 Wait 并发或发生在其返回后。
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || flow.retired.Load() || !flow.pumped.CompareAndSwap(false, true) {
 		return
 	}
 	r.pumps.Add(1)
@@ -926,35 +930,34 @@ func (r *Router) pumpFromStream(flow *peerFlow) {
 		} else {
 			n, err = flow.stream.Read(readBuf)
 		}
-		if err != nil {
-			// EOF 才是对端正常关闭；Reset、超时和传输错误必须保留原始原因。
-			reason = streamReadExitReason(flow.stream, err)
-			r.reportFlowFailure(flow, err)
-			return
-		}
 		// 被仲裁淘汰后立即停止往 TUN 投递：老流与新流同时活着会让对端的包
 		// 重复进入本机协议栈（一次会话出现两份相同的 TCP 包）。
 		if flow.retired.Load() {
 			return
 		}
+		// io.Reader 允许最后一批数据和 EOF 同时返回，先投递完整包再退役。
+		if n > 0 {
+			flow.touch()
+		}
+		if compressed {
+			if err == nil && r.acceptFlowSource(flow, pkt) {
+				r.writeInbound(bufs, sizes, pkt, writeOffset)
+			}
+		} else if n > 0 {
+			// 旧隧道是裸字节流，必须按 IP 包边界切分并逐包核对源地址。
+			for _, pkt := range framer.feed(readBuf[:n]) {
+				if r.acceptFlowSource(flow, pkt) {
+					r.writeInbound(bufs, sizes, pkt, writeOffset)
+				}
+			}
+		}
+		if err != nil {
+			reason = streamReadExitReason(flow.stream, err)
+			r.reportFlowFailure(flow, err)
+			return
+		}
 		if n == 0 {
 			time.Sleep(time.Millisecond)
-			continue
-		}
-		flow.touch()
-		if compressed {
-			if r.acceptFlowSource(flow, pkt) {
-				r.writeInbound(bufs, sizes, pkt, writeOffset)
-			}
-			continue
-		}
-		// 旧隧道是裸字节流，必须按 IP 包边界切分后再逐个写 TUN。
-		for _, pkt := range framer.feed(readBuf[:n]) {
-			// 传输层认证的是 flow.peer；包头源地址也必须属于这个 peer，
-			// 否则同群节点可伪造另一成员的地址绕过按源 IP 的防火墙规则。
-			if r.acceptFlowSource(flow, pkt) {
-				r.writeInbound(bufs, sizes, pkt, writeOffset)
-			}
 		}
 	}
 }
@@ -993,7 +996,7 @@ func (r *Router) installFlowReplacing(candidate, expected *peerFlow) (kept *peer
 	r.mu.Lock()
 	if r.closed || r.flows == nil {
 		r.mu.Unlock()
-		_ = candidate.stream.Close()
+		r.closeWithGrace(candidate)
 		return nil, false
 	}
 	existing := r.flows[candidate.peer]
@@ -1004,7 +1007,7 @@ func (r *Router) installFlowReplacing(candidate, expected *peerFlow) (kept *peer
 	}
 	if expected != nil && existing != nil && existing != expected {
 		r.mu.Unlock()
-		_ = candidate.stream.Close()
+		r.closeWithGrace(candidate)
 		return nil, false
 	}
 	if existing != nil && expected == nil && !r.candidateWins(existing, candidate) {
@@ -1014,13 +1017,12 @@ func (r *Router) installFlowReplacing(candidate, expected *peerFlow) (kept *peer
 		r.mu.Unlock()
 		// 败者优雅退场：Close 让对端读到 EOF 干净退出，而不是收到
 		// STREAM_RESET(code 0) 后重拨回来再次参与竞争。
-		_ = candidate.stream.Close()
-		r.scheduleForceReset(candidate)
+		r.closeWithGrace(candidate)
 		return existing, true
 	}
 	if existing == nil && len(r.flows) >= maxOutboundWorkers {
 		r.mu.Unlock()
-		_ = candidate.stream.Close()
+		r.closeWithGrace(candidate)
 		log.Printf("[router] 流数上限 %d 已满，拒绝 peer %s 的入向流",
 			maxOutboundWorkers, candidate.peer.ShortString())
 		return nil, false
@@ -1049,8 +1051,7 @@ func (r *Router) installFlowReplacing(candidate, expected *peerFlow) (kept *peer
 	if existing != nil {
 		log.Printf("[router] tunnel replaced for peer %s: 保留发起方 %s，淘汰发起方 %s",
 			candidate.peer.ShortString(), initiatorLabel(candidate.initiator), initiatorLabel(existing.initiator))
-		_ = existing.stream.Close()
-		r.scheduleForceReset(existing)
+		r.closeWithGrace(existing)
 	}
 	return candidate, true
 }
@@ -1077,21 +1078,15 @@ func initiatorLabel(id peer.ID) string {
 	return id.ShortString()
 }
 
-// scheduleForceReset 在宽限期后强制 Reset 一条已优雅关闭的流。
-// Close 通常已经让读循环返回并释放资源；这里只是兜底，防止某些传输
-// 实现上 Close 后仍占着底层缓冲。
-func (r *Router) scheduleForceReset(flow *peerFlow) {
-	grace := r.retireGrace
-	if grace <= 0 {
+// Close 自身也可能等待在途写，必须先安排 Reset；即便 Close 返回，
+// 仍保留兜底以释放未退出的读写循环。
+func (r *Router) closeWithGrace(flow *peerFlow) {
+	if r.retireGrace <= 0 {
 		_ = flow.stream.Reset()
-		return
+	} else {
+		time.AfterFunc(r.retireGrace, func() { _ = flow.stream.Reset() })
 	}
-	timer := time.NewTimer(grace)
-	go func() {
-		defer timer.Stop()
-		<-timer.C
-		_ = flow.stream.Reset()
-	}()
+	_ = flow.stream.Close()
 }
 
 // retireFlow 把流移出流表并关闭它。idempotent：重复调用只有第一次生效，
@@ -1123,6 +1118,5 @@ func (r *Router) closeRetiredFlow(flow *peerFlow, reason string, closed bool) {
 		return
 	}
 	log.Printf("[router] tunnel closed for peer %s (%s)", flow.peer.ShortString(), reason)
-	_ = flow.stream.Close()
-	r.scheduleForceReset(flow)
+	r.closeWithGrace(flow)
 }

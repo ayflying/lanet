@@ -70,8 +70,12 @@ func (c *Client) startConsole() error {
 	if isDefaultAddr {
 		base = "127.0.0.1:8900"
 	}
-	hostPart, portPart, _ := net.SplitHostPort(base)
-	port, _ := strconv.Atoi(portPart)
+	hostPart, portPart, err := net.SplitHostPort(base)
+	port, portErr := strconv.Atoi(portPart)
+	// 地址解析失败时不能把空主机和零端口传给 Listen（会监听所有网卡）。
+	if err != nil || portErr != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("lanet: 控制台监听地址无效，请使用 主机:端口 格式")
+	}
 	ln, boundHost, lastErr := listenConsolePortRange(hostPart, port)
 	if lastErr != nil && (isDefaultAddr || hostPart == "127.0.0.1") {
 		// 禁用 IPv4 回环的纯 IPv6 环境回退到 [::1]，不让控制台拖垮节点启动。
@@ -146,7 +150,8 @@ func (c *Client) startConsole() error {
 	if c.sessionToken != "" {
 		handler = c.authMiddleware(mux)
 	}
-	c.consoleSrv = &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	// 限制慢请求占用时间，不给持续输出的日志流设置全局写截止时间。
+	c.consoleSrv = &http.Server{Handler: http.NewCrossOriginProtection().Handler(handler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		if err := c.consoleSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			c.logf("控制台退出: %v", err)

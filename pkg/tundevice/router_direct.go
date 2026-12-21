@@ -71,6 +71,9 @@ func (r *Router) promoteDirect(parent context.Context, old *peerFlow, ip string)
 	// 只用已有直连，禁止普通开流失败后回退到新的中转、误拆原流。
 	stream, err := r.tunnel.OpenExistingDirect(ctx, id, r.InboundProtocols())
 	if err != nil {
+		if parent.Err() == nil && !old.retired.Load() {
+			log.Printf("[router] 业务隧道回切直连失败 peer=%s relay_conn=%s: %v", id.ShortString(), old.stream.Conn().ID(), err)
+		}
 		return
 	}
 	candidate := newPeerFlow(stream, id, r.selfID, aliases)

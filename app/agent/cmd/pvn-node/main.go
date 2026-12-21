@@ -495,13 +495,19 @@ func runNode(parent context.Context, serviceMode bool) {
 	defer ticker.Stop()
 	cold := true
 	coldStart := time.Now()
-	backoff := newProbeBackoff()
 	probeLog := newProbeLogThrottle()
+	pool := newProbePool(effProbe, func(t probeTarget) bool {
+		return probeOnce(ctx, node, probeLog, t.name, t.virtualIP)
+	})
+	defer pool.wg.Wait() // 先停止探测，再关闭节点
 	for {
 		select {
 		case <-ctx.Done():
 			log.Printf("[node] 收到退出信号")
 			return
+		case result := <-pool.done:
+			pool.finish(ctx, result)
+			continue
 		case <-ticker.C:
 		}
 		members := node.NetMap().Members
@@ -511,43 +517,8 @@ func runNode(parent context.Context, serviceMode bool) {
 			lastMembers = sig
 		}
 		self := node.Info().VirtualIP
-		now := time.Now()
-		type probeTarget struct{ name, virtualIP string }
-		var targets []probeTarget
-		for _, m := range members {
-			if !shouldProbe(self, m) {
-				continue
-			}
-			if !backoff.due(m.VirtualIP, now) {
-				continue
-			}
-			targets = append(targets, probeTarget{m.Name, m.VirtualIP})
-		}
-		results := make([]bool, len(targets))
-		// 有界并发探测：串行时每个离线成员的拨号超时（8s）会把排在后面的
-		// 在线成员拖住，10 成员 5 离线的首轮要 40s+。并发后坏成员只阻塞
-		// 自己；同一对端不会重复探测（targets 唯一），跨对端拨号由 libp2p
-		// swarm 的并发限制与 backoff 兜底，probeBackoff 自带锁可并发 record。
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, probeWorkers)
-		for i, t := range targets {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(i int, t probeTarget) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				results[i] = probeOnce(ctx, node, probeLog, t.name, t.virtualIP)
-				backoff.record(t.virtualIP, results[i], effProbe)
-			}(i, t)
-		}
-		wg.Wait()
+		allOK := pool.tick(ctx, self, members)
 		if cold {
-			allOK := len(targets) > 0
-			for _, ok := range results {
-				if !ok {
-					allOK = false
-				}
-			}
 			if allOK || time.Since(coldStart) > time.Minute {
 				cold = false
 				ticker.Reset(effProbe)
@@ -555,7 +526,6 @@ func runNode(parent context.Context, serviceMode bool) {
 			}
 		}
 		// 成员表里已消失的目标不再保留退避状态，避免 map 随成员更替增长。
-		backoff.retain(members)
 		probeLog.retain(members)
 	}
 }
@@ -566,10 +536,7 @@ func runNode(parent context.Context, serviceMode bool) {
 // 探测连续失败」的成员久久不被重新纳入探测。
 const probeBackoffMax = 60 * time.Second
 
-// probeWorkers 单轮探测的并发上限。probeOnce 的拨号超时 8s，串行时一个
-// 离线成员就把同一轮里排在后面的在线成员全拖住，冷启动首轮全网探测被
-// 拖到几十秒。6 路并发下几十个成员 2~3 个拨号窗口内完成；同一对端仍由
-// libp2p swarm 的拨号并发限制与 backoff 兜底，不会形成拨号风暴。
+// probeWorkers 跨轮次共享的探测并发上限。
 const probeWorkers = 6
 
 // coldProbeTick 冷启动阶段的探测轮询间隔。成员表首次同步约在入网后 15s，
@@ -675,8 +642,9 @@ func probeOnce(ctx context.Context, node *lanet.Client, plog *probeLogThrottle, 
 		protos = append(protos, p)
 	}
 	stream, viaRelay, err := node.DialProtocols(pctx, virtualIP, protos)
+	dial := time.Since(start)
 	if err != nil {
-		plog.report(name, virtualIP, "", false, 0, err)
+		plog.report(name, virtualIP, "", false, 0, err, dial)
 		return false
 	}
 	payload := fmt.Sprintf("probe-%d", start.UnixMilli())
@@ -685,19 +653,16 @@ func probeOnce(ctx context.Context, node *lanet.Client, plog *probeLogThrottle, 
 	defer echoCancel()
 	echoStart := time.Now()
 	err = probeExchange(echoCtx, stream, []byte(payload))
+	rtt := time.Since(echoStart)
 	if ctx.Err() == nil {
-		node.ReportProbeResult(stream, time.Since(echoStart), err)
+		node.ReportProbeResult(stream, rtt, err)
 	}
 	via := "direct"
 	if viaRelay {
 		via = "relay"
 	}
-	if err != nil {
-		plog.report(name, virtualIP, via, false, 0, err)
-		return false
-	}
-	plog.report(name, virtualIP, via, true, time.Since(start), nil)
-	return true
+	plog.report(name, virtualIP, via, err == nil, rtt, err, dial)
+	return err == nil
 }
 
 // probeHeartbeatInterval 成员状态持续不变时 probe 日志的最低输出间隔。
@@ -730,33 +695,33 @@ func newProbeLogThrottle() *probeLogThrottle {
 }
 
 // report 按状态变化/心跳规则决定是否输出一条 probe 日志。
-func (p *probeLogThrottle) report(name, virtualIP, via string, ok bool, rtt time.Duration, err error) {
+func (p *probeLogThrottle) report(name, virtualIP, via string, ok bool, rtt time.Duration, err error, dial time.Duration) {
 	now := time.Now()
 	p.mu.Lock()
 	st, exists := p.state[virtualIP]
-	if !exists || st.ok != ok || (ok && st.via != via) {
+	changed := !exists || st.ok != ok || st.via != via
+	if changed {
 		p.state[virtualIP] = &probeLogState{ok: ok, via: via, since: now, lastLog: now}
-		p.mu.Unlock()
-		if ok {
-			log.Printf("[probe] OK %s(%s) via=%s rtt=%s", name, virtualIP, via, rtt.Round(time.Millisecond))
-		} else {
-			log.Printf("[probe] FAIL %s(%s): %v", name, virtualIP, err)
-		}
-		return
-	}
-	heartbeat := now.Sub(st.lastLog) >= probeHeartbeatInterval
-	if heartbeat {
+	} else if now.Sub(st.lastLog) >= probeHeartbeatInterval {
 		st.lastLog = now
-	}
-	dur := now.Sub(st.since).Round(time.Second)
-	p.mu.Unlock()
-	if !heartbeat {
+	} else {
+		p.mu.Unlock()
 		return
 	}
+	dur := now.Sub(p.state[virtualIP].since).Round(time.Second)
+	p.mu.Unlock()
+	suffix := ""
+	if !changed {
+		suffix = fmt.Sprintf("（已持续 %s）", dur)
+	}
+	dial = dial.Round(time.Millisecond)
+	rtt = rtt.Round(time.Millisecond)
 	if ok {
-		log.Printf("[probe] OK %s(%s) via=%s rtt=%s（已持续 %s）", name, virtualIP, via, rtt.Round(time.Millisecond), dur)
+		log.Printf("[probe] OK %s(%s) via=%s rtt=%s dial=%s%s", name, virtualIP, via, rtt, dial, suffix)
+	} else if via == "" {
+		log.Printf("[probe] FAIL %s(%s): %v stage=dial dial=%s%s", name, virtualIP, err, dial, suffix)
 	} else {
-		log.Printf("[probe] FAIL %s(%s): %v（已持续 %s）", name, virtualIP, err, dur)
+		log.Printf("[probe] FAIL %s(%s): %v stage=echo via=%s dial=%s echo=%s%s", name, virtualIP, err, via, dial, rtt, suffix)
 	}
 }
 

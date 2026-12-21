@@ -46,6 +46,19 @@ assert.equal(vm.runInContext('filteredMembers().map(m => m.peer_id).join(",")', 
 vm.runInContext('renderMembers()', ctx);
 assert.match(el('members').innerHTML, /无已验证活跃记录/);
 const test = require('node:test');
+test('link totals ignore search filters and exclude stale offline paths', () => {
+  vm.runInContext(`S.members = [
+    {peer_id:'a', online:true, path:'direct'}, {peer_id:'b', online:true, path:'relay'},
+    {peer_id:'c', online:true}, {peer_id:'d', online:false, path:'relay'}
+  ];`, ctx);
+  for (const [filter, expected] of [['direct','a'], ['relay','b'], ['offline','d']]) {
+    el('mFilter').value = filter;
+    vm.runInContext('renderMembers()', ctx);
+    assert.equal(vm.runInContext('filteredMembers().map(m => m.peer_id).join(",")', ctx), expected);
+    assert.deepEqual(['nOnline','nDirect','nRelay','nOffline'].map(id => el(id).textContent), [3,1,1,1]);
+  }
+  el('mFilter').value = 'all';
+});
 test('log snapshot loads once and jumps to the end only when requested', async () => {
   const output = el('logOutput');
   output.scrollHeight = 2000;

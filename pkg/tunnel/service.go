@@ -246,8 +246,20 @@ func (s *Service) OpenStreamToVirtualIPProtocols(ctx context.Context, virtualIP 
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	// 对端明确拒绝应用协议，说明建连成功；换中继无益，也不能惩罚其他协议。
+	if protocolRejected(directErr) {
+		success = true
+		return nil, false, directErr
+	}
 	stream, relayErr := s.openViaRelay(ctx, target, protos...)
 	if relayErr != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if protocolRejected(relayErr) {
+			success = true
+			return nil, false, relayErr
+		}
 		return nil, false, fmt.Errorf("direct and relay dial both failed: direct=%s relay=%s", describeDirect(route, directErr), compactError(relayErr))
 	}
 	success = true
@@ -389,6 +401,11 @@ func (s *Service) openViaRelay(ctx context.Context, target peer.ID, protos ...li
 			}
 			stream, lastErr = negotiateOnConn(addrCtx, conn, protos...)
 			stop()
+			if protocolRejected(lastErr) {
+				// 协商已重置被拒的流，保留已验证的中继连接供其他协议复用。
+				cancel()
+				return nil, lastErr
+			}
 			if lastErr == nil && pathKey(stream.Conn()) == attempt.key {
 				break
 			}

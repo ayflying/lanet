@@ -15,6 +15,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/peerstore"
 	libprotocol "github.com/libp2p/go-libp2p/core/protocol"
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -138,6 +139,43 @@ func TestConcurrentDifferentProtocolsDoNotShareStreamError(t *testing.T) {
 	}
 	if err := <-second; err != nil {
 		t.Fatalf("支持的协议被先发错误污染: %v", err)
+	}
+}
+
+func TestFreshDirectProtocolRejectionSkipsRelayAndBackoff(t *testing.T) {
+	a, b := relayTestHost(t), relayTestHost(t)
+	a.Peerstore().AddAddrs(b.ID(), b.Addrs(), peerstore.TempAddrTTL)
+	relays := &listRelaySource{}
+	s := New(a, &fakeNetmap{routes: []netmapclient.Route{{VirtualIP: "10.7.0.2", PeerID: b.ID().String()}}}, relays)
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := s.OpenStreamToVirtualIPProtocol(ctx, "10.7.0.2", "/lanet/test/unsupported/1")
+	if !protocolRejected(err) || relays.requested != 0 || s.retry.peers[b.ID()].failures != 0 {
+		t.Fatalf("protocol rejection treated as dial failure: %v, relay request=%d, state=%+v", err, relays.requested, s.retry.peers[b.ID()])
+	}
+}
+
+func TestRelayLookupCancellationPreservesContextError(t *testing.T) {
+	a, b := relayTestHost(t), relayTestHost(t)
+	relays := &gatedRelaySource{entered: make(chan struct{})}
+	s := New(a, &fakeNetmap{routes: []netmapclient.Route{{VirtualIP: "10.7.0.2", PeerID: b.ID().String()}}}, relays)
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := s.OpenStreamToVirtualIP(ctx, "10.7.0.2")
+		done <- err
+	}()
+	select {
+	case <-relays.entered:
+		cancel()
+	case <-ctx.Done():
+		t.Fatal("relay lookup not started")
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) || s.retry.peers[b.ID()].failures != 0 {
+		t.Fatalf("unexpected cancellation result: %v, state=%+v", err, s.retry.peers[b.ID()])
 	}
 }
 

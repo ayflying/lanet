@@ -6,15 +6,31 @@
 <title>Lanet 节点控制台</title>
 <!-- 加载状态后由 loadState 把节点名写进页签标题，多开控制台时按页签区分节点。 -->
 <style>
-  :root { --bg:#f5f6f8; --card:#fff; --line:#e2e4e9; --txt:#1c1e21; --muted:#6b7280;
-          --accent:#2f6fed; --ok:#1a9e6e; --bad:#d5484a; }
+  :root { --bg:#f5f6f8; --card:#fff; --line:#dce2ec; --txt:#1c1e21; --muted:#545f73;
+          --accent:#225dcc; --ok:#116d50; --bad:#b83239; background:var(--bg); }
   * { box-sizing:border-box; margin:0; }
   body { font:14px/1.6 system-ui,"Segoe UI","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--txt); padding:20px; }
-  h1 { font-size:18px; margin-bottom:4px; }
-  h2 { font-size:15px; margin:0 0 12px; }
+  body { max-width:1320px; margin:auto; overflow-wrap:anywhere; }
+  h1 { font-size:1.375rem; line-height:1.35; margin-bottom:6px; }
+  h2 { font-size:1rem; margin:0 0 12px; }
+  .topbar .sub { margin-bottom:0; font-size:.8125rem; }
+  .topbar { margin:8px 0 20px; }
+  .topbar > div { min-width:0; }
+  .topbar h1::before { content:'Lanet'; color:var(--accent); margin-right:12px; font-weight:750; }
+  .links { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; margin-bottom:14px;
+           font-variant-numeric:tabular-nums; }
+  .links b { font-size:1.125rem; margin-left:4px; }
+  .links .live { color:var(--ok); }
+  #syncStatus { margin-left:auto; font-size:.8125rem; color:var(--muted); }
+  #syncStatus.bad { color:var(--bad); }
+  .pairing { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr)); gap:16px; }
+  .pairing > .card { margin-bottom:16px; }
+  .pairing .sub { margin-bottom:0; font-size:.8125rem; }
+  .pairing textarea { background:#f7f9fd; }
+  .pairing summary { cursor:pointer; color:var(--accent); }
   .sub { color:var(--muted); font-size:12px; margin-bottom:18px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; max-width:1100px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card { min-width:0; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
   .tabs { display:flex; gap:4px; margin-bottom:14px; border-bottom:2px solid var(--line);
           overflow-x:auto; -webkit-overflow-scrolling:touch; }
   .tab { padding:9px 18px; border:0; background:none; color:var(--muted); font-size:14px; cursor:pointer;
@@ -32,11 +48,10 @@
   .kv { display:flex; gap:8px; font-size:13px; margin:3px 0; }
   .kv b { min-width:80px; font-weight:500; color:var(--muted); }
   .tag { display:inline-block; padding:0 8px; border-radius:10px; font-size:12px; }
-  .tag.direct { background:#e2f4ec; color:#127a55; }
-  .tag.relay { background:#fdeeee; color:#b03a3c; }
-  .tag.unknown { background:#eef0f3; color:#6b7280; }
-  .tag.online { background:#e2f4ec; color:#127a55; font-weight:600; }
-  .tag.offline { background:#eef0f3; color:#9aa1ab; }
+  .tag.direct { background:#e2f4ec; color:var(--ok); }
+  .tag.relay { background:#fff1d7; color:#895006; }
+  .tag.unknown, .tag.offline { background:#eef0f3; color:var(--muted); }
+  .tag.online { color:var(--ok); font-weight:600; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; vertical-align:1px; }
   .dot.on { background:#1a9e6e; } .dot.off { background:#c3c8d0; }
   .mname { font-weight:600; } .mname .pid { color:var(--muted); font-weight:400; font-size:12px; }
@@ -55,7 +70,7 @@
   .modal-body { overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:12px;
                 font-size:13px; white-space:pre-wrap; word-break:break-word; background:#fafbfc;
                 max-height:46vh; margin:10px 0 12px; }
-  .modal-btns { display:flex; gap:8px; }
+  .modal-btns { display:flex; gap:8px; flex-wrap:wrap; }
   select, input[type=text], input[type=number], textarea {
     padding:6px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px; width:100%;
     font-family:inherit; background:var(--card); color:var(--txt); }
@@ -82,7 +97,13 @@
   .kvstack .sub { margin:6px 0 0; }
   .m-ipv6 { color:var(--muted); font-size:12px; margin-top:2px; cursor:pointer; }
   button { padding:7px 14px; border:0; border-radius:6px; background:var(--accent); color:#fff;
-           font-size:13px; cursor:pointer; }
+           font:inherit; cursor:pointer; min-height:32px; touch-action:manipulation; }
+  button.danger:not(.ghost) { background:var(--bad); color:white; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .tab:focus-visible { outline-offset:-3px; }
+  @media (prefers-reduced-motion:no-preference) { button { transition:background-color .15s ease-out,color .15s ease-out; } }
+  @media (hover:hover) { button:not(:disabled):hover { filter:brightness(.95); } }
+  button:not(:disabled):active { filter:brightness(.88); }
   button.ghost { background:#eef0f3; color:var(--txt); }
   button.ghost:disabled { opacity:.45; cursor:default; }
   button.del { background:none; color:var(--bad); padding:2px 6px; }
@@ -98,6 +119,7 @@
               border:1px solid var(--line); border-radius:8px; background:#fafbfc;
               margin-bottom:8px; transition:background .15s, border-color .15s, box-shadow .15s; }
   .listitem:last-child { margin-bottom:0; }
+  @media (prefers-reduced-motion:reduce) { .listitem { transition:none; } }
   .listitem:hover { background:#f4f7fe; border-color:#cfdcf7; box-shadow:0 1px 4px rgba(47,111,237,.07); }
   .listitem .li-main { flex:1; min-width:0; }
   .listitem .li-avatar { width:30px; height:30px; border-radius:50%; flex-shrink:0; display:flex;
@@ -128,9 +150,41 @@
   #members button.del { background:var(--bad); color:#fff; }
   #members button.del:hover { filter:brightness(.9); }
   #members button.del:focus-visible { outline:2px solid var(--bad); outline-offset:2px; }
+  #members { color:var(--txt); font-variant-numeric:tabular-nums; }
+  #members th { background:#f4f7fb; white-space:nowrap; }
+  #members td { padding:12px 8px; }
+  #members .tag { white-space:nowrap; }
+  #members td:last-child { white-space:nowrap; }
+  #members .mname .pid { display:block; }
+  #members .mname { font-size:.875rem; }
+  #members .empty { display:block; padding:24px 0; text-align:center; }
+  #mFilter { flex:0 0 130px; }
+  #seedList { overflow-x:auto; }
+  @media (max-width:1050px) {
+    #members table, #members tbody { display:block; }
+    #members thead { display:none; }
+    #members tr { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+                  border-top:1px solid var(--line); padding:12px 0; gap:6px; }
+    #members td { min-width:0; border:0; padding:0; }
+    #members td[data-label] { grid-column:1/-1; display:grid; grid-template-columns:5em minmax(0,1fr); }
+    #members td[data-label]::before { content:attr(data-label); color:var(--muted); }
+    #members td[data-label] > * { grid-column:2; justify-self:start; max-width:100%; white-space:normal; }
+    #members td:last-child { grid-column:1/-1; display:flex; gap:8px; margin-top:6px; }
+    #members td button { flex:1; min-height:44px; font-size:.875rem; }
+  }
   @media (max-width: 720px) {
     body { padding:12px; }
-    h1 { font-size:16px; }
+    h1 { font-size:1.125rem; }
+    .card { padding:12px; }
+    .links { gap:4px 12px; font-size:.8125rem; }
+    .links b { font-size:1rem; }
+    #syncStatus { margin:0; width:100%; }
+    #mFilter { flex:1; }
+    #mSearch { flex-basis:100%; }
+    #mPager { justify-content:space-between !important; }
+    #mPageInfo { order:-1; text-align:center; width:100%; }
+    .row input[type=text], .row select, textarea.addr-input { font-size:1rem; }
+    button, .listitem .li-acts button, .row input, .row select { min-height:44px; }
     .topbar { flex-direction:column; }
     .topbtns { width:100%; }
     .topbtns button { flex:1; }
@@ -150,7 +204,7 @@
 <body>
 <div class="topbar">
   <div>
-    <h1 id="nodeTitle">Lanet 节点控制台</h1>
+    <h1 id="nodeTitle">节点控制台</h1>
     <div class="sub" id="addrLine">加载中…</div>
     <div class="sub" id="peerLine" style="display:none;margin-top:2px">
       我的节点 ID：<code id="myPeerID" style="font-size:12px"></code>
@@ -163,8 +217,15 @@
     <button class="ghost danger" onclick="onQuitClick()">关闭</button>
   </div>
 </div>
+<div class="links" aria-label="全部成员的链路状态">
+  <span class="live"><span class="dot on"></span>在线<b id="nOnline">–</b></span>
+  <span class="tag direct">直连<b id="nDirect">–</b></span>
+  <span class="tag relay">中继<b id="nRelay">–</b></span>
+  <span>离线<b id="nOffline">–</b></span>
+  <span id="syncStatus">正在获取状态…</span>
+</div>
 <div class="tabs">
-  <button class="tab active" data-panel="pMembers" onclick="switchTab(this)">成员与链路 <span class="badge" id="bMembers">0</span></button>
+  <button class="tab active" aria-current="page" data-panel="pMembers" onclick="switchTab(this)">成员与链路 <span class="badge" id="bMembers">0</span></button>
   <button class="tab" data-panel="pFirewall" onclick="switchTab(this)">入向防火墙 <span class="badge" id="bRules">0</span></button>
   <button class="tab" data-panel="pForwards" onclick="switchTab(this)">端口转发 <span class="badge" id="bForwards">0</span></button>
   <button class="tab" data-panel="pEntry" onclick="switchTab(this)">公网入口 <span class="badge" id="bEntries">0</span></button>
@@ -229,10 +290,11 @@
 </div>
 
 <div class="panel active" id="pMembers">
+  <div class="pairing">
   <!-- 本机连接码只在成员页顶部展示，不受「连接其他节点」卡片的网络模式限制。 -->
   <div class="card" id="shareCard" style="display:none">
-    <h2>我的连接码 <span class="tag unknown">发给对方即可入网</span></h2>
-    <div class="sub" style="margin-bottom:8px">把这一串发给要用本机入网的人或设备，对方粘贴后点连接即可。首次连接需本机在下方「待审批的连接申请」里同意。</div>
+    <h2><label for="shareCode">我的连接码</label></h2>
+    <div class="sub">把连接码发给对方。对方首次连接时，请在「待审批的连接申请」里确认。</div>
     <div class="row">
       <textarea id="shareCode" class="readonly-addr" rows="2" readonly
                 onclick="copyText($('shareCode').value, $('shareCode'))"
@@ -247,18 +309,18 @@
   </div>
 
   <div class="card" id="connectCard" style="display:none">
-    <h2>连接其他节点 <span class="tag unknown">连接码直连</span></h2>
-    <div class="sub" style="margin-bottom:8px">把对方发来的<b>连接码</b>（lanet://… 开头）粘贴进去点连接即可；也支持纯节点 ID 或完整连接地址。首次连接需对方在控制台<b>同意</b>，同意一次即永久信任，之后自动重连。</div>
-    <div class="kvstack"><b>添加节点</b>
+    <h2><label for="peerInput">连接其他节点</label></h2>
+    <div class="sub">粘贴对方的连接码，点击「连接」。首次连接需要对方同意，之后自动重连。</div>
+    <div class="kvstack">
       <div class="row">
         <textarea id="peerInput" class="addr-input" rows="2"
                   placeholder="粘贴对方连接码（lanet://…）、节点 ID 或完整连接地址"
                   title="Enter 直接连接，Shift+Enter 换行"
                   oninput="autoGrow(this)"
-                  onkeydown="if(event.key==='Enter'&amp;&amp;!event.shiftKey){event.preventDefault();connectPeer()}"></textarea>
+                  onkeydown="if(event.key==='Enter'&amp;&amp;!event.isComposing&amp;&amp;!event.shiftKey){event.preventDefault();connectPeer()}"></textarea>
         <button onclick="connectPeer()">连接</button>
       </div>
-      <div class="msg" id="peerMsg" style="display:none"></div>
+      <div class="msg" id="peerMsg" role="status" style="display:none"></div>
     </div>
     <div id="pendingBox" style="display:none;margin-top:14px">
       <b style="font-size:13px">待审批的连接申请 <span class="badge" id="pendingBadge">0</span></b>
@@ -266,7 +328,7 @@
       <div id="pendingList"></div>
     </div>
     <details style="margin-top:14px">
-      <summary class="sub" style="cursor:pointer;color:#8a94a6">高级：使用连接种子（不经任何查询直接拨号）</summary>
+      <summary class="sub">高级：使用连接种子直接拨号</summary>
       <div style="margin-top:10px">
         <div class="kvstack"><b>我的连接种子</b>
           <div class="row">
@@ -295,13 +357,16 @@
       </div>
     </details>
   </div>
+  </div>
   <div class="card">
     <h2>成员与链路 <button class="ghost" style="float:right;font-size:12px;padding:2px 10px" onclick="openInfoModal()">本机信息</button></h2>
     <div class="row" style="margin:0 0 10px">
-      <input type="text" id="mSearch" placeholder="搜索：设备名 / 备注 / 虚拟地址 / IPv4 / IPv6 / PeerID" oninput="mPage=1;renderMembers()">
-      <select id="mFilter" style="flex:0 0 140px" onchange="mPage=1;renderMembers()">
+      <input type="text" id="mSearch" aria-label="搜索成员" placeholder="搜索设备名、备注、地址或节点 ID" oninput="mPage=1;renderMembers()">
+      <select id="mFilter" aria-label="筛选成员状态" onchange="mPage=1;renderMembers()">
         <option value="all">全部状态</option>
         <option value="online">仅在线</option>
+        <option value="direct">仅直连</option>
+        <option value="relay">仅中继</option>
         <option value="offline">仅离线</option>
       </select>
     </div>
@@ -569,7 +634,20 @@ function createPoll(run, enabled) {
   }
   return { refresh, pause };
 }
-const statePoll = createPoll(fetchState, () => !document.hidden);
+const statePoll = createPoll(async signal => {
+  const status = $('syncStatus');
+  try {
+    await fetchState(signal);
+    status.className = '';
+    status.textContent = '最近更新 ' + new Date().toLocaleTimeString();
+  } catch (err) {
+    if (!signal.aborted) {
+      status.className = 'bad';
+      status.textContent = '状态更新失败，10 秒后重试';
+    }
+    throw err;
+  }
+}, () => !document.hidden);
 function loadState() { return statePoll.refresh(); }
 async function fetchState(signal) {
   const rulesRevision = networkRulesRevision;
@@ -590,18 +668,17 @@ async function fetchState(signal) {
   document.title = `${nodeName} · Lanet 控制台`;
   $('addrLine').textContent = `虚拟 IP ${i.virtual_ip}` +
     (i.virtual_host ? ` · 虚拟地址 ${i.virtual_host}` : '') +
-    ` · 节点 ${i.peer_id.slice(0,16)}… · 网络 ${i.group || i.group_id}`;
+    ` · 网络 ${i.group || i.group_id || '—'}`;
   // 页眉展示完整节点 ID，方便复制分享（连接种子 / 身份识别都要用它）。
   if (i.peer_id) {
     $('myPeerID').textContent = i.peer_id;
     $('peerLine').style.display = '';
   }
-  $('members').innerHTML = '';
+  S.members = S.members || []; S.pending = S.pending || [];
   renderMembers();
   $('fwMode').value = S.mode;
   // 列表字段缺省归一化为空数组（Go nil 切片 JSON 序列化为 null）。
   S.rules = S.rules || []; S.forwards = S.forwards || [];
-  S.members = S.members || []; S.pending = S.pending || [];
   $('bRules').textContent = S.rules.length;
   $('bForwards').textContent = S.forwards.length;
   if (!networkRulesBusy) { renderRules(); renderForwards(); }
@@ -1131,6 +1208,7 @@ function filteredMembers() {
   return S.members.filter(m => {
     if (f === 'online' && !m.online) return false;
     if (f === 'offline' && m.online) return false;
+    if ((f === 'direct' || f === 'relay') && (!m.online || m.path !== f)) return false;
     if (!q) return true;
     return [m.notes, m.name, m.virtual_ip, m.virtual_ipv6, m.hostname, m.peer_id]
       .some(v => (v || '').toLowerCase().includes(q));
@@ -1138,6 +1216,12 @@ function filteredMembers() {
 }
 
 function renderMembers() {
+  if (!S) return;
+  const online = S.members.filter(m => m.online);
+  $('nOnline').textContent = online.length;
+  $('nDirect').textContent = online.filter(m => m.path === 'direct').length;
+  $('nRelay').textContent = online.filter(m => m.path === 'relay').length;
+  $('nOffline').textContent = S.members.length - online.length;
   const list = filteredMembers();
   $('bMembers').textContent = S.members.length;
   const pages = Math.max(1, Math.ceil(list.length / M_PAGE_SIZE));
@@ -1145,14 +1229,14 @@ function renderMembers() {
   if (mPage < 1) mPage = 1;
   if (list.length === 0) {
     $('members').innerHTML = S.members.length === 0
-      ? '<span class="empty">暂未发现其他成员（等待 DHT / mDNS 发现）</span>'
-      : '<span class="empty">没有匹配的成员</span>';
+      ? '<span class="empty">尚未发现其他成员。可分享本机连接码，或等待自动发现。</span>'
+      : '<span class="empty">未找到匹配的成员，请修改搜索词或筛选条件。</span>';
     $('mPager').style.display = 'none';
     return;
   }
   const page = list.slice((mPage - 1) * M_PAGE_SIZE, mPage * M_PAGE_SIZE);
   $('members').innerHTML =
-    '<table><tr><th>设备</th><th>虚拟地址</th><th>虚拟 IP</th><th>状态</th><th>链路</th><th>版本</th><th>最后活跃</th><th style="width:160px">操作</th></tr>' +
+    '<table><thead><tr><th>设备</th><th>状态</th><th>链路</th><th>虚拟地址</th><th>虚拟 IP</th><th>版本</th><th>最后活跃</th><th>操作</th></tr></thead><tbody>' +
     page.map(m => {
       // 展示名优先级：本机备注 > 对端自报名 > 节点 ID 缩写。有备注时后面仍跟
       // 一份真名（灰色小字）：对方改名后一眼能看出变化，不会认错设备。
@@ -1174,14 +1258,15 @@ function renderMembers() {
       const vip = (m.virtual_ip
         ? `<div style="cursor:pointer" title="点击复制" onclick="copyText('${esc(m.virtual_ip)}', this)">${esc(m.virtual_ip)}</div>` : '<div>—</div>') + (m.virtual_ipv6
         ? `<div class="m-ipv6" title="点击复制" onclick="copyText('${esc(m.virtual_ipv6)}', this)">${esc(m.virtual_ipv6)}</div>` : '');
-      return `<tr><td class="mname">${esc(label)}${realName}${pid}</td><td>${host}</td><td>${vip}</td>` +
+      return `<tr><td class="mname">${esc(label)}${realName}${pid}</td>` +
         `<td><span class="tag ${m.online ? 'online' : 'offline'}"><span class="dot ${m.online ? 'on' : 'off'}"></span>${m.online ? '在线' : '离线'}</span></td>` +
-        `<td>${path}</td><td>${ver}</td><td>${esc(last)}</td>` +
+        `<td>${path}</td><td data-label="虚拟地址">${host}</td><td data-label="虚拟 IP">${vip}</td>` +
+        `<td data-label="版本">${ver}</td><td data-label="最后活跃">${esc(last)}</td>` +
         `<td><button class="ghost mdetail" onclick="openMemberModal('${esc(m.peer_id)}')">详情</button>` +
         `<button class="ghost" style="margin-left:4px" onclick="openNotesModal('${esc(m.peer_id)}')">备注</button>` +
         `<button class="ghost del" style="margin-left:4px" onclick="removeFriend('${esc(m.peer_id)}', '${esc(m.notes || m.name || '')}')">删除</button></td></tr>`;
     }).join('') +
-    '</table>';
+    '</tbody></table>';
   $('mPager').style.display = 'flex';
   $('mPageInfo').textContent = `第 ${mPage}/${pages} 页 · 共 ${list.length} 个成员`;
   $('mPrev').disabled = mPage <= 1;
@@ -1240,7 +1325,10 @@ window.addEventListener('pagehide', stopLogs);
 
 function switchTab(btn) {
   stopLogs();
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === btn));
+  document.querySelectorAll('.tab').forEach(t => {
+    t.classList.toggle('active', t === btn);
+    t.setAttribute('aria-current', t === btn ? 'page' : 'false');
+  });
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === btn.dataset.panel));
   if (btn.dataset.panel === 'pEntry') loadSeedSettings();
   else entryPoll.pause();
@@ -1258,6 +1346,7 @@ function copyText(text, el) {
     let toast = $('copyToast');
     if (!toast) {
       toast = document.createElement('div'); toast.id = 'copyToast';
+      toast.setAttribute('role', 'status');
       toast.textContent = '已复制到剪贴板';
       toast.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 14px;border-radius:6px;background:rgba(30,30,30,.82);color:#fff;font-size:13px;z-index:9999;pointer-events:none;';
       document.body.appendChild(toast);
