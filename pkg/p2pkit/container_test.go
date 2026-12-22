@@ -1,6 +1,7 @@
 package p2pkit
 
 import (
+	"net"
 	"net/netip"
 	"testing"
 
@@ -333,5 +334,39 @@ func TestValidateAdvertiseSpec(t *testing.T) {
 				t.Errorf("ValidateAdvertiseSpec(%q) err=%v，wantErr=%v", c.spec, err, c.wantErr)
 			}
 		})
+	}
+}
+
+// TestHasHostPhysicalNICDistinguishesHostAndBridgeContainer 验证通过物理设备探测
+// 自动区分 Docker network_mode: host 容器与隔离 bridge 容器：
+//   - host 模式容器能看到启用中的物理网卡（有 /sys/class/net/<名>/device）→ 返回 true；
+//   - bridge 容器里只有 lo 和 veth 虚拟网卡 eth0（无 device 目录）→ 返回 false；
+//   - 未启用（DOWN）或回环网卡不计入。
+func TestHasHostPhysicalNICDistinguishesHostAndBridgeContainer(t *testing.T) {
+	bridgeIfaces := []net.Interface{
+		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback},
+		{Name: "eth0", Flags: net.FlagUp},
+	}
+	noDevice := func(string) bool { return false }
+	if hasHostPhysicalNICIn(bridgeIfaces, noDevice) {
+		t.Fatal("桥接容器只有 veth 虚拟网卡，不应判定为宿主机网络")
+	}
+
+	hostIfaces := []net.Interface{
+		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback},
+		{Name: "enp3s0", Flags: net.FlagUp},
+		{Name: "docker0", Flags: net.FlagUp},
+		{Name: "br-1a2b3c", Flags: net.FlagUp},
+	}
+	physOnly := func(name string) bool { return name == "enp3s0" }
+	if !hasHostPhysicalNICIn(hostIfaces, physOnly) {
+		t.Fatal("host 模式容器可见启用物理网卡 enp3s0，应判定为宿主机网络")
+	}
+
+	downOnly := []net.Interface{
+		{Name: "enp3s0", Flags: 0},
+	}
+	if hasHostPhysicalNICIn(downOnly, physOnly) {
+		t.Fatal("未启用物理网卡不应触发 host 网络判定")
 	}
 }

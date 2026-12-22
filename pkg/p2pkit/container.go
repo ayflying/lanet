@@ -57,16 +57,21 @@ var (
 	advertiseOverride []ma.Multiaddr
 )
 
-// InContainer 判断本机是否运行在容器内。结果进程内缓存（容器身份不会变）。
+// InContainer 判断本机是否运行在「隔离的容器网络」（如 Docker 默认 bridge）内。
+// 结果进程内缓存（容器网络模式不会在进程运行期变化）。
 //
 // 判据依次为：
-//  1. LANET_CONTAINER 显式指定（最高优先级，供 host 网络模式等场景纠正）；
-//  2. /.dockerenv 存在（docker 会无条件创建，与网络模式无关）；
-//  3. /proc/1/cgroup 或 /proc/self/cgroup 含 docker / kubepods / containerd /
-//     lxc / podman 关键字（老 cgroup v1 与 v2 下的常见形态）。
+//  1. LANET_CONTAINER 显式指定（最高优先级，随时可手动强制覆盖）；
+//  2. /.dockerenv 存在，或 /proc/1/cgroup、/proc/self/cgroup 含容器运行时关键字；
+//  3. 若命中容器标记，再检查当前网络命名空间是否存在宿主机物理网卡
+//     （/sys/class/net/<名>/device，见 hasHostPhysicalNIC）：
+//     - 隔离的 bridge 容器里只有 lo 和 veth（/sys/devices/virtual/net/eth0，无 device 目录），
+//       判定为容器内网（返回 true），剔除容器私网 IP；
+//     - network_mode: host 的容器共享宿主机网络栈，能看到宿主机物理/云主机 virtio 网卡
+//       （有 device 符号链接），按宿主机处理（返回 false），保留真实局域网 IP，
+//       同时由 isHostVirtualIface 精准剔除宿主机上的 docker0/br-*/veth* 网桥。
 //
-// 都不命中即视为裸机——误判成裸机的代价是「多分享几条无用地址」，
-// 远小于误判成容器时「把真实局域网地址全部剔除」，故判据偏保守。
+// 都不命中即视为裸机——误判成裸机的代价远小于把 host 模式宿主机的真实局域网 IP 误杀。
 func InContainer() bool {
 	containerOnce.Do(func() {
 		containerVal = detectContainer()
@@ -81,15 +86,60 @@ func detectContainer() bool {
 	case "0", "false", "no", "off":
 		return false
 	}
+	inRuntime := false
 	if _, err := os.Stat("/.dockerenv"); err == nil {
-		return true
+		inRuntime = true
 	}
-	for _, p := range []string{"/proc/1/cgroup", "/proc/self/cgroup"} {
-		b, err := os.ReadFile(p)
-		if err != nil {
+	if !inRuntime {
+		for _, p := range []string{"/proc/1/cgroup", "/proc/self/cgroup"} {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			if cgroupSaysContainer(string(b)) {
+				inRuntime = true
+				break
+			}
+		}
+	}
+	if !inRuntime {
+		return false
+	}
+	// 容器运行时下若直接可见宿主机物理网卡，说明处于 host 网络命名空间，
+	// 物理网卡上的私网地址是宿主机真实局域网 IP，不应按容器内网整体剔除。
+	return !hasHostPhysicalNIC()
+}
+
+// physicalNICProbe 探测「该网卡是否挂在真实硬件/虚拟总线设备上」（Linux sysfs 规范）。
+// 物理网卡与云主机 virtio/hyperv/vmware 网卡都有 /sys/class/net/<名>/device；
+// Docker bridge 容器内的 eth0 是 veth 虚拟网卡（/sys/devices/virtual/net/eth0），没有该目录。
+// 独立成变量供单测注入，非 Linux 平台默认返回 false。
+var physicalNICProbe = func(name string) bool {
+	if name == "" || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	_, err := os.Stat("/sys/class/net/" + name + "/device")
+	return err == nil
+}
+
+// hasHostPhysicalNIC 检查当前网络命名空间里是否存在至少一块启用中的宿主机物理网卡。
+func hasHostPhysicalNIC() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	return hasHostPhysicalNICIn(ifaces, physicalNICProbe)
+}
+
+func hasHostPhysicalNICIn(ifaces []net.Interface, probe func(string) bool) bool {
+	if probe == nil {
+		return false
+	}
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if cgroupSaysContainer(string(b)) {
+		if probe(ifc.Name) {
 			return true
 		}
 	}
