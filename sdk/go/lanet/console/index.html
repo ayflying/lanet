@@ -67,6 +67,11 @@
              align-items:center; justify-content:center; z-index:50; padding:16px; }
   .modal { background:var(--card); border-radius:12px; padding:20px; width:100%; max-width:640px;
            max-height:82vh; display:flex; flex-direction:column; box-shadow:0 10px 40px rgba(0,0,0,.18); }
+  /* 设备详情是信息查看页，不压缩成长条弹框：直接铺满视口，方便查看长地址和完整信息。 */
+  #infoOverlay { padding:0; }
+  #infoOverlay .modal { width:100%; max-width:none; height:100%; max-height:none;
+                        border-radius:0; padding:24px; }
+  #infoOverlay .modal-body { flex:1; max-height:none !important; }
   .modal-body { overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:12px;
                 font-size:13px; white-space:pre-wrap; word-break:break-word; background:#fafbfc;
                 max-height:46vh; margin:10px 0 12px; }
@@ -238,7 +243,7 @@
 
 <!-- 设备详情弹框（成员设备或本机，识别设备用） -->
 <div class="overlay" id="infoOverlay" style="display:none" onclick="if(event.target===this)closeInfoModal()">
-  <div class="modal" style="max-width:520px">
+  <div class="modal">
     <h2 id="infoTitle">设备详情</h2>
     <div class="modal-body" id="infoBody" style="white-space:normal;max-height:60vh">加载中…</div>
     <div class="modal-btns">
