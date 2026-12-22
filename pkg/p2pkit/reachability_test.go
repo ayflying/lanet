@@ -323,6 +323,12 @@ func TestIfaceClassify(t *testing.T) {
 		"br-1a2b3c4d",
 		"virbr0",
 		"veth9f8e7d",
+		"cni0",
+		"flannel.1",
+		"kube-ipvs0",
+		"cilium_host",
+		"calico0",
+		"lxcbr0",
 	}
 	for _, n := range hostVirtual {
 		if !isHostVirtualIface(n) {

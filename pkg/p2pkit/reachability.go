@@ -209,13 +209,20 @@ var hostVirtualIfaceHints = []string{
 	"vmware",
 	"virtualbox",
 	"vmnet",
-	// 容器 / 虚拟化网桥（以 Linux 为主）
+	// 容器 / 虚拟化网桥与 CNI 内部网络（以 Linux 为主）
 	"docker",
 	"podman",
 	"veth",
 	"virbr",
 	"libvirt",
 	"br-", // docker 自定义网桥标准前缀（br-1a2b3c4d）；"Bridgetown" 小写后不含 "br-"，不会误伤
+	"cni",
+	"flannel",
+	"calico",
+	"kube-",
+	"cilium",
+	"weave",
+	"lxcbr",
 }
 
 // tunnelIfaceHints 判定「VPN / 隧道网卡」的接口名关键字（小写子串匹配）。
@@ -416,6 +423,16 @@ func containsAnyHint(lower string, hints []string) bool {
 // 照旧参与分享（等价于本版之前的行为）。默认关闭——剔除才是默认策略。
 const envShareTunnelAddrs = "LANET_SHARE_TUNNEL_ADDRS"
 
+// tunnelSharingEnabled 报告是否显式开启了 LANET_SHARE_TUNNEL_ADDRS 逃生口。
+// 默认关闭：第三方 VPN / 隧道网卡上的地址不对普通成员暴露。
+func tunnelSharingEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(envShareTunnelAddrs))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 // DiscouragedShareAddrs 返回本机上「不该被分享出去」的地址集合：VPN / 隧道
 // 网卡（ZeroTier、Tailscale、WireGuard，以及靠空 MAC 认出来的无名隧道）与宿主
 // 内部虚拟交换机 / 容器网桥（WSL、Hyper-V、VMware、docker0…）上的地址。
@@ -430,8 +447,7 @@ const envShareTunnelAddrs = "LANET_SHARE_TUNNEL_ADDRS"
 // 逃生口：LANET_SHARE_TUNNEL_ADDRS=1（例如整组机器都在同一个 ZeroTier 网络
 // 里，确实要靠它互连）。
 func DiscouragedShareAddrs() map[string]bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(envShareTunnelAddrs))) {
-	case "1", "true", "yes", "on":
+	if tunnelSharingEnabled() {
 		return nil
 	}
 	s := localIfaceAddrSets()
@@ -446,6 +462,17 @@ func DiscouragedShareAddrs() map[string]bool {
 		out[ip] = true
 	}
 	return out
+}
+
+// localDiscouragedAddrs 合并本机所有不应外部暴露的地址集合：
+// 容器内网私网地址（仅非 host 容器内生效）+ 宿主虚拟交换机 / 容器网桥 / 隧道地址。
+// 供 AutoShareableAddrs 与 announceAddrs 统一复用，避免分享列表与 Identify/DHT 通告分裂。
+func localDiscouragedAddrs() map[string]bool {
+	var drop map[string]bool
+	if InContainer() {
+		drop = collectContainerInternalAddrs()
+	}
+	return mergeAddrSets(drop, DiscouragedShareAddrs())
 }
 
 // DialableHostPort 取 multiaddr 里可直接拨号的「IP:端口」及其传输类型。
@@ -530,11 +557,7 @@ func ShareableAddrs(addrs []ma.Multiaddr) []ma.Multiaddr {
 // 一条不剩——此时退回「不剔除任何地址」的结果。宁可分享一条弱地址，也不要让
 // 连接码 / 种子列表变成空的（空列表对用户完全不可用，而弱地址至少还有机会）。
 func AutoShareableAddrs(addrs []ma.Multiaddr) []ma.Multiaddr {
-	var drop map[string]bool
-	if InContainer() {
-		drop = collectContainerInternalAddrs()
-	}
-	drop = mergeAddrSets(drop, DiscouragedShareAddrs())
+	drop := localDiscouragedAddrs()
 	out := shareableAddrsWith(addrs, drop, envAdvertiseAddrs())
 	if len(out) == 0 && len(addrs) > 0 {
 		return shareableAddrsWith(addrs, nil, envAdvertiseAddrs())

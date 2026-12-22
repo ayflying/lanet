@@ -56,11 +56,20 @@ func TestAPILocalInfoIncludesOSHostname(t *testing.T) {
 	var body struct {
 		Hostname   string `json:"hostname"`
 		OSHostname string `json:"os_hostname"`
+		IPs        []struct {
+			Iface string `json:"iface"`
+			IP    string `json:"ip"`
+		} `json:"ips"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
 	if body.Hostname == "" || body.OSHostname != body.Hostname {
 		t.Fatalf("os_hostname 应与 hostname 一致且非空: hostname=%q os_hostname=%q", body.Hostname, body.OSHostname)
+	}
+	for _, item := range body.IPs {
+		if len(item.IP) >= 5 && item.IP[:5] == "10.7." {
+			t.Fatalf("/api/local-info 不应暴露 Lanet 虚拟网段: %+v", item)
+		}
 	}
 }

@@ -1,44 +1,17 @@
 package lanet
 
-import (
-	"fmt"
-	"net"
-)
+import "github.com/ayflying/pvn/pkg/p2pkit"
 
-// collectLocalIPs 枚举本机所有非回环网卡的活动 IP（含掩码位数，如
-// 192.168.50.100/24）。排除回环与链路本地地址（169.254.x.x、fe80::/10）——
-// 它们对识别设备无用。结果随 info 协议交换给同群成员，供对方在控制台
-// 「详情」弹框里识别这是哪台机器、归属哪个网段。
+// collectLocalIPs 枚举本机可用于外部连接的网卡 IP（含掩码位数，如 192.168.50.100/24）。
+// 直接复用 p2pkit.CollectConnectableLocalIPs，与控制台本机详情、连接码分享和
+// Identify 对外通告保持同一过滤口径：排除 Docker/容器网桥、宿主机内部虚拟交换机、
+// 第三方隧道网卡、回环、链路本地及 Lanet 自身虚拟网段。
+// 结果随 info 协议交换给同群成员，供对方在控制台「详情」里识别设备真实网段。
 func collectLocalIPs() []string {
-	ips := []string{}
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ips
-	}
-	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagLoopback != 0 {
-			continue // 回环网卡整块跳过
-		}
-		addrs, err := ifc.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip4 := ipn.IP.To4()
-			if ip4 == nil {
-				if ipn.IP.IsLinkLocalUnicast() {
-					continue // fe80::/10 链路本地
-				}
-			} else if ip4.IsLinkLocalUnicast() {
-				continue // 169.254.x.x 自动专用地址
-			}
-			mask, _ := ipn.Mask.Size()
-			ips = append(ips, fmt.Sprintf("%s/%d", ipn.IP, mask))
-		}
+	items := p2pkit.CollectConnectableLocalIPs()
+	ips := make([]string, 0, len(items))
+	for _, item := range items {
+		ips = append(ips, item.IP)
 	}
 	return ips
 }

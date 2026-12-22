@@ -1513,7 +1513,9 @@ func (d *Discovery) connectAndIdentifyContext(ctx context.Context, id peer.ID) e
 		m.Version = info.Version
 		m.Platform = info.Platform
 		m.OSHostname = info.OSHostname
-		if len(info.LocalIPs) > 0 {
+		// 带 OSHostname 的 0.5.16+ 节点即使过滤后无外部可达 IP（如纯桥接容器），
+		// 也必须同步覆盖，防止成员表里长期残留升级前的 Docker 内网 IP。
+		if info.OSHostname != "" || len(info.LocalIPs) > 0 {
 			m.LocalIPs = info.LocalIPs
 		}
 		m.LastSeen = time.Now()
@@ -1780,7 +1782,7 @@ func (d *Discovery) handleInfo(s network.Stream) {
 	m.Version = req.Version
 	m.Platform = req.Platform
 	m.OSHostname = req.OSHostname
-	if len(req.LocalIPs) > 0 {
+	if req.OSHostname != "" || len(req.LocalIPs) > 0 {
 		m.LocalIPs = req.LocalIPs
 	}
 	if len(addrs) > 0 {

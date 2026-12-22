@@ -22,6 +22,7 @@ import (
 
 	"github.com/ayflying/pvn/pkg/firewall"
 	"github.com/ayflying/pvn/pkg/netmapclient"
+	"github.com/ayflying/pvn/pkg/p2pkit"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -737,53 +738,12 @@ func (c *Client) saveState() {
 	_ = os.Rename(tmp, c.statePath)
 }
 
-// localIPView 本机网卡 IP 信息（详情弹框用）。
-type localIPView struct {
-	Iface string `json:"iface"`         // 网卡名
-	IP    string `json:"ip"`            // IP 地址（含掩码位数）
-	Type  string `json:"type"`          // v4 / v6
-	MAC   string `json:"mac,omitempty"` // 物理网卡附带的 MAC
-}
-
-// apiLocalInfo 本机基础信息：主机名、系统/平台、版本、虚拟身份、全部网卡 IP。
-// 用于在控制台「详情」弹框里识别当前设备是哪台机器。
+// apiLocalInfo 本机基础信息：主机名、系统/平台、版本、虚拟身份、可连接网卡 IP。
+// 用于在控制台「详情」里识别当前设备，直接复用 p2pkit.CollectConnectableLocalIPs
+// 过滤 Docker/容器网桥、宿主虚拟交换机与第三方隧道等不可外部直连的地址。
 func (c *Client) apiLocalInfo(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
-
-	// 枚举所有网卡的活动 IP（排除回环与链路本地地址，详见 collectLocalIPs）。
-	ips := []localIPView{}
-	if ifaces, err := net.Interfaces(); err == nil {
-		for _, ifc := range ifaces {
-			if ifc.Flags&net.FlagLoopback != 0 {
-				continue // 回环网卡整块跳过
-			}
-			addrs, err := ifc.Addrs()
-			if err != nil {
-				continue
-			}
-			for _, a := range addrs {
-				ipn, ok := a.(*net.IPNet)
-				if !ok {
-					continue
-				}
-				ip4 := ipn.IP.To4()
-				if ip4 == nil {
-					if ipn.IP.IsLinkLocalUnicast() {
-						continue
-					}
-				} else if ip4.IsLinkLocalUnicast() {
-					continue
-				}
-				mask, _ := ipn.Mask.Size()
-				ips = append(ips, localIPView{
-					Iface: ifc.Name,
-					IP:    fmt.Sprintf("%s/%d", ipn.IP, mask),
-					Type:  map[bool]string{true: "v4", false: "v6"}[ip4 != nil],
-					MAC:   ifc.HardwareAddr.String(),
-				})
-			}
-		}
-	}
+	ips := p2pkit.CollectConnectableLocalIPs()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hostname":     hostname,

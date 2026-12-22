@@ -311,13 +311,27 @@ const maxUnderlayAddrsPerPeer = 12
 // 否则会出现「连接码里只有自定义地址、对端 identify 却学到一堆内网地址」
 // 的分裂，自定义就失去了意义。
 //
-// 没有自定义地址时走 CleanUnderlayAddrs。注意后者还是**入向**清洗的公共
-// 入口（拨号前、写 peerstore 前都调它），所以替换逻辑必须独立成函数包在
-// 外面，绝不能写进 CleanUnderlayAddrs 本体——对端地址的清洗与本机的对外
-// 声明是两回事，混在一起会让本机的自定义地址污染对端地址的处理路径。
+// 未设置自定义地址时，先剔除本机不可外连地址（Docker/K8s 网桥、宿主虚拟交换机、
+// 第三方隧道、容器内网私网地址）再走 CleanUnderlayAddrs。
+// 注意 CleanUnderlayAddrs 同时承担入向对端地址清洗，因此本机网卡剔除和自定义替换
+// 必须包在 announceAddrs 外层，绝不能污染对端地址的处理路径。
 func announceAddrs(addrs []ma.Multiaddr) []ma.Multiaddr {
 	if custom := AdvertiseAddrs(); len(custom) > 0 {
 		return custom
+	}
+	return announceAddrsWithDrop(addrs, localDiscouragedAddrs())
+}
+
+// announceAddrsWithDrop 是 announceAddrs 的纯函数实现，便于单测注入剔除集合。
+// 保底：若剔除后一条不剩（典型如单测仅监听 127.0.0.1，或节点整机仅靠单一 VPN/容器内网通信），
+// 退回未剔除的 CleanUnderlayAddrs 结果，保证 libp2p Host 不会退化为零地址。
+func announceAddrsWithDrop(addrs []ma.Multiaddr, drop map[string]bool) []ma.Multiaddr {
+	if len(drop) > 0 {
+		if kept := DropAddrSet(addrs, drop); len(kept) > 0 {
+			if out := CleanUnderlayAddrs(kept); len(out) > 0 {
+				return out
+			}
+		}
 	}
 	return CleanUnderlayAddrs(addrs)
 }

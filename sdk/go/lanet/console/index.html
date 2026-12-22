@@ -1749,10 +1749,10 @@ function renderInfoModal() {
   const ipRows = isSelf
     ? ((localInfo.ips || []).map(x =>
         `<tr><td>${esc(x.iface)}</td><td><span class="vhost" title="点击复制" onclick="copyText('${esc(x.ip)}', this)">${esc(x.ip)}</span></td><td>${esc(x.type)}</td></tr>`
-      ).join('') || '<tr><td colspan="3" class="empty">未获取到网卡地址</td></tr>')
+      ).join('') || '<tr><td colspan="3" class="empty">暂无可外部连接的网卡地址</td></tr>')
     : ((i.local_ips || []).map(ip =>
         `<tr><td>—</td><td><span class="vhost" title="点击复制" onclick="copyText('${esc(ip)}', this)">${esc(ip)}</span></td><td>${ip.includes(':') ? 'v6' : 'v4'}</td></tr>`
-      ).join('') || '<tr><td colspan="3" class="empty">对端为旧版本，未上报本机 IP（需对方升级到 0.5.16+）</td></tr>');
+      ).join('') || '<tr><td colspan="3" class="empty">暂无可外部连接的网卡地址（纯容器环境或旧版本未上报）</td></tr>');
   const kv = (label, val, copyable) =>
     `<div class="kv"><b>${label}</b>${copyable && val && val !== '—'
       ? `<span class="vhost" title="点击复制" onclick="copyText('${esc(val)}', this)">${esc(val)}</span>` : esc(val || '—')}</div>`;
@@ -1767,9 +1767,9 @@ function renderInfoModal() {
     ${kv('系统', (i.os || '—') + ' · ' + (i.platform || '—'))}
     ${kv('程序版本', i.version ? 'v' + i.version : (isSelf ? 'dev' : '—'))}
     ${isSelf ? kv('Go 版本', i.go_version) : ''}
-    <div style="margin:10px 0 4px;font-weight:600">${isSelf ? '本机所有 IP 地址' : '对方本机 IP 地址'}</div>
+    <div style="margin:10px 0 4px;font-weight:600">${isSelf ? '本机可连接 IP 地址' : '对方可连接 IP 地址'}</div>
     <table><tr><th>网卡</th><th>地址</th><th>类型</th></tr>${ipRows}</table>
-    ${!isSelf && !(i.local_ips || []).length ? '<div class="sub" style="margin-top:6px">提示：主机名与本机 IP 需对端节点升级到 0.5.16+ 后才会显示。</div>' : ''}`;
+    ${!isSelf && !(i.local_ips || []).length ? '<div class="sub" style="margin-top:6px">已自动隐藏 Docker/容器网桥及不可外连的虚拟网卡地址。</div>' : ''}`;
 }
 function copyInfoSummary() {
   const i = memberInfo || localInfo;
