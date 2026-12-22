@@ -63,13 +63,13 @@ var (
 // 判据依次为：
 //  1. LANET_CONTAINER 显式指定（最高优先级，随时可手动强制覆盖）；
 //  2. /.dockerenv 存在，或 /proc/1/cgroup、/proc/self/cgroup 含容器运行时关键字；
-//  3. 若命中容器标记，再检查当前网络命名空间是否存在宿主机物理网卡
-//     （/sys/class/net/<名>/device，见 hasHostPhysicalNIC）：
-//     - 隔离的 bridge 容器里只有 lo 和 veth（/sys/devices/virtual/net/eth0，无 device 目录），
-//       判定为容器内网（返回 true），剔除容器私网 IP；
-//     - network_mode: host 的容器共享宿主机网络栈，能看到宿主机物理/云主机 virtio 网卡
-//       （有 device 符号链接），按宿主机处理（返回 false），保留真实局域网 IP，
-//       同时由 isHostVirtualIface 精准剔除宿主机上的 docker0/br-*/veth* 网桥。
+//  3. 若命中容器标记，再检查当前网络命名空间是否共享宿主机网络栈（见 hasHostNetwork）：
+//     - 隔离的 bridge 容器里只有 lo 和 veth（/sys/devices/virtual/net/eth0，无 device 目录
+//       也看不到宿主机网桥），判定为容器内网（返回 true），剔除容器私网 IP；
+//     - network_mode: host 的容器共享宿主机网络栈，要么可见启用中的物理/云主机 virtio 网卡
+//       （/sys/class/net/<名>/device），要么可见宿主机容器网桥（docker0/br-*/Linux 内核网桥，
+//       覆盖 PVE LXC 宿主机内再跑 Docker host 模式的场景），按宿主机处理（返回 false），
+//       保留真实局域网 IP，同时由 isHostVirtualIface 精准剔除宿主机上的全部网桥。
 //
 // 都不命中即视为裸机——误判成裸机的代价远小于把 host 模式宿主机的真实局域网 IP 误杀。
 func InContainer() bool {
@@ -105,9 +105,9 @@ func detectContainer() bool {
 	if !inRuntime {
 		return false
 	}
-	// 容器运行时下若直接可见宿主机物理网卡，说明处于 host 网络命名空间，
-	// 物理网卡上的私网地址是宿主机真实局域网 IP，不应按容器内网整体剔除。
-	return !hasHostPhysicalNIC()
+	// 容器运行时下若共享宿主机网络栈（可见物理网卡或宿主机容器网桥），
+	// 主网卡上的私网地址是宿主机真实局域网 IP，不应按隔离容器内网整体剔除。
+	return !hasHostNetwork()
 }
 
 // physicalNICProbe 探测「该网卡是否挂在真实硬件/虚拟总线设备上」（Linux sysfs 规范）。
@@ -122,24 +122,27 @@ var physicalNICProbe = func(name string) bool {
 	return err == nil
 }
 
-// hasHostPhysicalNIC 检查当前网络命名空间里是否存在至少一块启用中的宿主机物理网卡。
-func hasHostPhysicalNIC() bool {
+// hasHostNetwork 检查当前网络命名空间是否共享宿主机网络栈：
+// 只要存在启用中的物理网卡（/sys/class/net/<名>/device），或存在宿主机级虚拟交换机/容器网桥
+// （如 docker0、br-*、Linux 内核网桥，覆盖 LXC 宿主机内跑 Docker host 模式），即视为宿主机网络栈。
+func hasHostNetwork() bool {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return false
 	}
-	return hasHostPhysicalNICIn(ifaces, physicalNICProbe)
+	return hasHostNetworkIn(ifaces, physicalNICProbe, isHostVirtualIface)
 }
 
-func hasHostPhysicalNICIn(ifaces []net.Interface, probe func(string) bool) bool {
-	if probe == nil {
-		return false
-	}
+func hasHostNetworkIn(ifaces []net.Interface, physProbe, hostVirtualProbe func(string) bool) bool {
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		if ifc.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if probe(ifc.Name) {
+		// 宿主机上的容器网桥（即便当前无容器挂载处于 DOWN）绝不会出现在隔离 bridge 容器里。
+		if hostVirtualProbe != nil && hostVirtualProbe(ifc.Name) {
+			return true
+		}
+		if ifc.Flags&net.FlagUp != 0 && physProbe != nil && physProbe(ifc.Name) {
 			return true
 		}
 	}

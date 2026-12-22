@@ -337,36 +337,47 @@ func TestValidateAdvertiseSpec(t *testing.T) {
 	}
 }
 
-// TestHasHostPhysicalNICDistinguishesHostAndBridgeContainer 验证通过物理设备探测
-// 自动区分 Docker network_mode: host 容器与隔离 bridge 容器：
-//   - host 模式容器能看到启用中的物理网卡（有 /sys/class/net/<名>/device）→ 返回 true；
-//   - bridge 容器里只有 lo 和 veth 虚拟网卡 eth0（无 device 目录）→ 返回 false；
-//   - 未启用（DOWN）或回环网卡不计入。
-func TestHasHostPhysicalNICDistinguishesHostAndBridgeContainer(t *testing.T) {
+// TestHasHostNetworkDistinguishesHostAndBridgeContainer 验证通过物理网卡与宿主机网桥探测
+// 自动区分 Docker network_mode: host 容器（含 PVE LXC 宿主机）与隔离 bridge 容器：
+//   - bridge 容器里只有 lo 和 veth 虚拟网卡 eth0（无 device 目录也无网桥）→ 返回 false；
+//   - 物理机/云主机 host 模式容器可见启用物理网卡 → 返回 true；
+//   - LXC 宿主机上的 host 模式容器虽 eth0 无 device，但可见宿主机 docker0/br-* 网桥 → 返回 true；
+//   - 仅存在未启用物理网卡且无网桥 → 返回 false。
+func TestHasHostNetworkDistinguishesHostAndBridgeContainer(t *testing.T) {
+	noProbe := func(string) bool { return false }
 	bridgeIfaces := []net.Interface{
 		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback},
 		{Name: "eth0", Flags: net.FlagUp},
 	}
-	noDevice := func(string) bool { return false }
-	if hasHostPhysicalNICIn(bridgeIfaces, noDevice) {
+	if hasHostNetworkIn(bridgeIfaces, noProbe, noProbe) {
 		t.Fatal("桥接容器只有 veth 虚拟网卡，不应判定为宿主机网络")
 	}
 
-	hostIfaces := []net.Interface{
+	hostPhysIfaces := []net.Interface{
 		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback},
 		{Name: "enp3s0", Flags: net.FlagUp},
-		{Name: "docker0", Flags: net.FlagUp},
-		{Name: "br-1a2b3c", Flags: net.FlagUp},
 	}
 	physOnly := func(name string) bool { return name == "enp3s0" }
-	if !hasHostPhysicalNICIn(hostIfaces, physOnly) {
+	if !hasHostNetworkIn(hostPhysIfaces, physOnly, noProbe) {
 		t.Fatal("host 模式容器可见启用物理网卡 enp3s0，应判定为宿主机网络")
+	}
+
+	// PVE LXC 宿主机（如 docker-server / sonow-common）上跑 Docker host 模式：
+	// eth0 是 LXC veth（无 /device），但可见宿主机上的 docker0 / br-* 网桥。
+	lxcHostIfaces := []net.Interface{
+		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback},
+		{Name: "eth0", Flags: net.FlagUp},
+		{Name: "br-0f132b873b37", Flags: net.FlagUp},
+	}
+	brOnly := func(name string) bool { return name == "br-0f132b873b37" }
+	if !hasHostNetworkIn(lxcHostIfaces, noProbe, brOnly) {
+		t.Fatal("LXC 宿主机 host 模式容器可见宿主机容器网桥，应判定为宿主机网络")
 	}
 
 	downOnly := []net.Interface{
 		{Name: "enp3s0", Flags: 0},
 	}
-	if hasHostPhysicalNICIn(downOnly, physOnly) {
-		t.Fatal("未启用物理网卡不应触发 host 网络判定")
+	if hasHostNetworkIn(downOnly, physOnly, noProbe) {
+		t.Fatal("未启用物理网卡且无网桥时不应触发 host 网络判定")
 	}
 }
